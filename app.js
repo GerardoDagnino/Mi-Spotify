@@ -682,9 +682,11 @@ async function openMiniPlayer() {
         <div class="pip-bar"><div id="pip-fill"></div></div>
         <div class="pip-times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
         <div class="pip-controls">
-          <button id="pip-prev" title="Anterior">&#9198;</button>
-          <button id="pip-play" title="Reproducir o pausar">&#9654;</button>
-          <button id="pip-next" title="Siguiente">&#9197;</button>
+          <button id="pip-shuffle" aria-label="Aleatorio">&#8644;</button>
+          <button id="pip-prev" aria-label="Anterior">&#9198;</button>
+          <button id="pip-play" aria-label="Reproducir o pausar">&#9654;</button>
+          <button id="pip-next" aria-label="Siguiente">&#9197;</button>
+          <button id="pip-repeat" aria-label="Repetir canción">&#8635;</button>
         </div>
       </div>
     </div>`;
@@ -698,21 +700,23 @@ async function openMiniPlayer() {
       color: #ffffff;
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
       display: flex;
-      align-items: center;
+      align-items: stretch;
       justify-content: center;
       overflow: hidden;
     }
     .pip {
       display: flex;
-      gap: 14px;
+      gap: clamp(8px, 3vw, 16px);
       align-items: center;
       width: 100%;
-      padding: 14px;
+      height: 100%;
+      min-height: 0;
+      padding: clamp(8px, 3vw, 16px);
     }
     #pip-art {
-      width: 96px;
-      height: 96px;
-      border-radius: 10px;
+      width: min(30vw, 60vh, 120px);
+      height: min(30vw, 60vh, 120px);
+      border-radius: clamp(6px, 2vw, 12px);
       object-fit: cover;
       background: #2a2a2a;
       flex-shrink: 0;
@@ -722,62 +726,74 @@ async function openMiniPlayer() {
       flex: 1;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      justify-content: center;
+      gap: clamp(2px, 1vh, 5px);
     }
     #pip-title {
-      font-size: 15px;
+      font-size: clamp(11px, 4vw, 16px);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     #pip-artist {
       color: #b3b3b3;
-      font-size: 12px;
+      font-size: clamp(9px, 3.2vw, 12px);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .pip-bar {
-      height: 4px;
+      height: clamp(3px, 1.2vh, 5px);
       background: #3a3a3a;
       border-radius: 99px;
       overflow: hidden;
-      margin-top: 4px;
+      margin-top: clamp(2px, 1vh, 5px);
     }
     #pip-fill {
       height: 100%;
       width: 0;
       background: #1ed760;
       border-radius: 99px;
+      transition: width 0.2s linear;
     }
     .pip-times {
       display: flex;
       justify-content: space-between;
       color: #9a9a9a;
-      font-size: 10px;
+      font-size: clamp(8px, 2.6vw, 10px);
     }
     .pip-controls {
-      display: flex;
-      gap: 8px;
-      margin-top: 2px;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: clamp(3px, 1.5vw, 8px);
+      margin-top: clamp(2px, 1vh, 5px);
     }
     .pip-controls button {
-      flex: 1;
+      min-width: 0;
       border: 0;
-      border-radius: 8px;
+      border-radius: clamp(5px, 1.5vw, 9px);
       background: #2a2a2a;
       color: #ffffff;
-      padding: 7px 0;
-      font-size: 13px;
+      padding: clamp(4px, 1.8vh, 8px) 0;
+      font-size: clamp(12px, 4vw, 18px);
+      line-height: 1;
       cursor: pointer;
     }
     .pip-controls button:hover {
       background: #3a3a3a;
     }
+    .pip-controls button.active {
+      background: #1ed760;
+      color: #000000;
+    }
     #pip-play {
       background: #1ed760;
       color: #000000;
       font-weight: 700;
+    }
+    @media (max-width: 230px), (max-height: 130px) {
+      #pip-artist, .pip-times { display: none; }
+      #pip-title { font-size: clamp(10px, 3.6vw, 13px); }
     }`;
   doc.head.appendChild(style);
 
@@ -788,12 +804,22 @@ async function openMiniPlayer() {
     fill: doc.getElementById('pip-fill'),
     current: doc.getElementById('pip-current'),
     duration: doc.getElementById('pip-duration'),
-    play: doc.getElementById('pip-play')
+    play: doc.getElementById('pip-play'),
+    shuffle: doc.getElementById('pip-shuffle'),
+    repeat: doc.getElementById('pip-repeat')
   };
 
+  doc.getElementById('pip-shuffle').addEventListener('click', async () => {
+    await toggleShuffle();
+    renderMiniPlayer();
+  });
   doc.getElementById('pip-prev').addEventListener('click', () => player && player.previousTrack());
   doc.getElementById('pip-play').addEventListener('click', () => player && player.togglePlay());
   doc.getElementById('pip-next').addEventListener('click', () => player && player.nextTrack());
+  doc.getElementById('pip-repeat').addEventListener('click', async () => {
+    await cycleRepeat();
+    renderMiniPlayer();
+  });
 
   pipWindow.addEventListener('pagehide', () => {
     pipWindow = null;
@@ -817,6 +843,9 @@ function renderMiniPlayer() {
     pipNodes.art.style.display = 'none';
   }
   pipNodes.play.textContent = currentPaused ? '\u25B6' : '\u275A\u275A';
+  pipNodes.shuffle.classList.toggle('active', shuffleState);
+  pipNodes.repeat.textContent = repeatState === 'track' ? '\u21BB\u00B9' : '\u21BB';
+  pipNodes.repeat.classList.toggle('active', repeatState === 'track');
   updateMiniProgress(currentPosition, currentDuration);
 }
 
