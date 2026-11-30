@@ -9,6 +9,9 @@ let localCatalog = null;
 let currentPaused = true;
 let currentPosition = 0;
 let currentDuration = 0;
+let currentTrack = null;
+let pipWindow = null;
+let pipNodes = null;
 const OWNER_EMAIL = 'gerardoangecala@gmail.com';
 const OWNER_KEY = 'mi_spotify_owner';
 const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
@@ -133,6 +136,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('shuffle-btn').addEventListener('click', toggleShuffle);
   document.getElementById('repeat-btn').addEventListener('click', cycleRepeat);
+  const pipButton = document.getElementById('pip-btn');
+  if (!('documentPictureInPicture' in window)) {
+    pipButton.hidden = true;
+  } else {
+    pipButton.addEventListener('click', openMiniPlayer);
+  }
   document.getElementById('export-btn').addEventListener('click', exportCatalog);
   document.getElementById('owner-btn').addEventListener('click', activateOwner);
   document.getElementById('search-btn').addEventListener('click', searchTracks);
@@ -208,21 +217,40 @@ async function api(path, options = {}) {
       ...(options.headers || {})
     }
   };
-  let response;
+  const isJsonResponse = response => {
+    if (!response || response.status === 204) return true;
+    return (response.headers.get('content-type') || '').toLowerCase().includes('application/json');
+  };
+
+  let response = null;
+  let directError = null;
   try {
     response = await fetch(url, init);
-  } catch (directError) {
-    const proxy = getProxyUrl();
-    if (!proxy) {
-      throw new Error('No se pudo conectar con api.spotify.com (' + directError.name + ': ' + directError.message + '). Si es una red de trabajo, configura el proxy.');
-    }
+  } catch (error) {
+    directError = error;
+  }
+
+  const proxy = getProxyUrl();
+  if (proxy && (!response || !response.ok || !isJsonResponse(response))) {
+    const direct = response;
     try {
-      response = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
+      const proxyResponse = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
+      if (proxyResponse.status === 204 || (proxyResponse.ok && isJsonResponse(proxyResponse)) || !direct) {
+        response = proxyResponse;
+      }
     } catch (proxyError) {
-      throw new Error('Firewall y proxy bloqueados: ' + proxyError.message);
+      if (!direct) {
+        throw new Error('Firewall y proxy bloqueados: ' + proxyError.message);
+      }
     }
   }
+
+  if (!response) {
+    const reason = directError ? directError.name + ': ' + directError.message : 'sin respuesta';
+    throw new Error('No se pudo conectar con api.spotify.com (' + reason + ').');
+  }
   if (response.status === 204) return null;
+
   const text = await response.text();
   if (!response.ok) {
     let detail = response.status + ' ' + response.statusText;
@@ -236,6 +264,9 @@ async function api(path, options = {}) {
   try {
     return JSON.parse(text);
   } catch (error) {
+    if (!isJsonResponse(response)) {
+      throw new Error('La red devolvió una página de bloqueo en lugar de datos de Spotify (HTTP ' + response.status + ').');
+    }
     return text;
   }
 }
@@ -408,6 +439,7 @@ function updateProgress(position, duration) {
   bar.value = position || 0;
   document.getElementById('current-time').textContent = formatTime(position || 0);
   document.getElementById('duration-time').textContent = formatTime(duration || 0);
+  updateMiniProgress(position, duration);
 }
 
 async function updateProgressFromPlayer() {
@@ -592,10 +624,11 @@ function setupMediaSession() {
 }
 
 function updateMediaSession(track, state) {
-  if (!('mediaSession' in navigator)) return;
+  currentTrack = track;
   currentPaused = !!state.paused;
   currentPosition = state.position || 0;
   currentDuration = state.duration || 0;
+  if (!('mediaSession' in navigator)) return;
   if ('MediaMetadata' in window) {
     const artwork = (track.album && track.album.images) || [];
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -620,6 +653,180 @@ function updateMediaSession(track, state) {
     } catch (error) {}
   }
   document.title = track.name + ' - Mi Spotify';
+}
+
+async function openMiniPlayer() {
+  if (!('documentPictureInPicture' in window)) {
+    setDeviceInfo('Tu navegador no soporta el mini reproductor flotante.');
+    return;
+  }
+  if (pipWindow) {
+    pipWindow.focus();
+    return;
+  }
+  try {
+    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 340, height: 190 });
+  } catch (error) {
+    setDeviceInfo('No se pudo abrir el mini reproductor.');
+    return;
+  }
+
+  const doc = pipWindow.document;
+  doc.title = 'Mi Spotify';
+  doc.body.innerHTML = `
+    <div class="pip">
+      <img id="pip-art" alt="">
+      <div class="pip-info">
+        <strong id="pip-title">Sin reproducción</strong>
+        <span id="pip-artist"></span>
+        <div class="pip-bar"><div id="pip-fill"></div></div>
+        <div class="pip-times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
+        <div class="pip-controls">
+          <button id="pip-prev" title="Anterior">&#9198;</button>
+          <button id="pip-play" title="Reproducir o pausar">&#9654;</button>
+          <button id="pip-next" title="Siguiente">&#9197;</button>
+        </div>
+      </div>
+    </div>`;
+
+  const style = doc.createElement('style');
+  style.textContent = `
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: #121212;
+      color: #ffffff;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .pip {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      width: 100%;
+      padding: 14px;
+    }
+    #pip-art {
+      width: 96px;
+      height: 96px;
+      border-radius: 10px;
+      object-fit: cover;
+      background: #2a2a2a;
+      flex-shrink: 0;
+    }
+    .pip-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    #pip-title {
+      font-size: 15px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #pip-artist {
+      color: #b3b3b3;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pip-bar {
+      height: 4px;
+      background: #3a3a3a;
+      border-radius: 99px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    #pip-fill {
+      height: 100%;
+      width: 0;
+      background: #1ed760;
+      border-radius: 99px;
+    }
+    .pip-times {
+      display: flex;
+      justify-content: space-between;
+      color: #9a9a9a;
+      font-size: 10px;
+    }
+    .pip-controls {
+      display: flex;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .pip-controls button {
+      flex: 1;
+      border: 0;
+      border-radius: 8px;
+      background: #2a2a2a;
+      color: #ffffff;
+      padding: 7px 0;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .pip-controls button:hover {
+      background: #3a3a3a;
+    }
+    #pip-play {
+      background: #1ed760;
+      color: #000000;
+      font-weight: 700;
+    }`;
+  doc.head.appendChild(style);
+
+  pipNodes = {
+    art: doc.getElementById('pip-art'),
+    title: doc.getElementById('pip-title'),
+    artist: doc.getElementById('pip-artist'),
+    fill: doc.getElementById('pip-fill'),
+    current: doc.getElementById('pip-current'),
+    duration: doc.getElementById('pip-duration'),
+    play: doc.getElementById('pip-play')
+  };
+
+  doc.getElementById('pip-prev').addEventListener('click', () => player && player.previousTrack());
+  doc.getElementById('pip-play').addEventListener('click', () => player && player.togglePlay());
+  doc.getElementById('pip-next').addEventListener('click', () => player && player.nextTrack());
+
+  pipWindow.addEventListener('pagehide', () => {
+    pipWindow = null;
+    pipNodes = null;
+  });
+
+  renderMiniPlayer();
+}
+
+function renderMiniPlayer() {
+  if (!pipNodes) return;
+  const track = currentTrack;
+  pipNodes.title.textContent = track ? track.name : 'Sin reproducción';
+  pipNodes.artist.textContent = track ? (track.artists || []).map(artist => artist.name).join(', ') : '';
+  const images = (track && track.album && track.album.images) || [];
+  if (images.length) {
+    pipNodes.art.src = images[images.length - 1].url;
+    pipNodes.art.style.display = 'block';
+  } else {
+    pipNodes.art.removeAttribute('src');
+    pipNodes.art.style.display = 'none';
+  }
+  pipNodes.play.textContent = currentPaused ? '\u25B6' : '\u275A\u275A';
+  updateMiniProgress(currentPosition, currentDuration);
+}
+
+function updateMiniProgress(position, duration) {
+  if (!pipNodes) return;
+  const total = duration || 0;
+  const percent = total ? Math.min(100, Math.max(0, (position / total) * 100)) : 0;
+  pipNodes.fill.style.width = percent + '%';
+  pipNodes.current.textContent = formatTime(position || 0);
+  pipNodes.duration.textContent = formatTime(total);
 }
 
 function setupPlayer() {
@@ -653,6 +860,7 @@ function setupPlayer() {
     shuffleState = !!state.shuffle;
     updatePlaybackButtons();
     updateMediaSession(track, state);
+    renderMiniPlayer();
     handleTrackRepeat(state);
   });
 
