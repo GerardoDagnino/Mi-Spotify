@@ -885,3 +885,53 @@ body.light .embed-card {
     text-align: left;
   }
 }
+
+.logout-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(10px);
+}
+
+.logout-modal:not([hidden]) {
+  display: flex;
+}
+
+.logout-card {
+  width: min(420px, 100%);
+  padding: 30px;
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(34, 34, 34, 0.98), rgba(16, 16, 16, 0.98));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.65);
+  text-align: center;
+}
+
+.logout-card h2 {
+  margin: 0 0 12px;
+  font-size: 24px;
+}
+
+.logout-card p {
+  margin: 0 0 10px;
+  color: #d8d8d8;
+  line-height: 1.5;
+}
+
+.logout-card .logout-note {
+  color: #9f9f9f;
+  font-size: 13px;
+}
+
+.logout-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
+  flex-wrap: wrap;
+}

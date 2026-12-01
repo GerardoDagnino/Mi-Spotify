@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <header>
@@ -85,8 +85,20 @@
     </div>
   </footer>
 
+  <div id="logout-modal" class="logout-modal" hidden>
+    <div class="logout-card" role="dialog" aria-modal="true" aria-labelledby="logout-modal-title">
+      <h2 id="logout-modal-title">¿Cerrar sesión?</h2>
+      <p>¿Estás seguro de que quieres salir de tu cuenta?</p>
+      <p class="logout-note">Para que la próxima entrada pida contraseña, también se cerrará la sesión en Spotify.</p>
+      <div class="logout-actions">
+        <button id="logout-confirm" class="primary">Sí, salir</button>
+        <button id="logout-cancel" class="ghost">No, quedarme</button>
+      </div>
+    </div>
+  </div>
+
   <script src="auth.js?v=12"></script>
-  <script src="app.js?v=35"></script>
+  <script src="app.js?v=36"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>

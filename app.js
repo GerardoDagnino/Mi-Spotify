@@ -125,8 +125,47 @@ async function exportCatalog() {
 
 window.onSpotifyWebPlaybackSDKReady = setupPlayer;
 
+function showLogoutModal() {
+  const modal = document.getElementById('logout-modal');
+  if (!modal) {
+    finishLogout();
+    return;
+  }
+  modal.hidden = false;
+  document.getElementById('logout-confirm').focus();
+}
+
+function closeLogoutModal() {
+  const modal = document.getElementById('logout-modal');
+  if (modal) modal.hidden = true;
+  const logoutButton = document.querySelector('#user-area button');
+  if (logoutButton) logoutButton.focus();
+}
+
+function finishLogout() {
+  const spotifyLogout = window.open('https://accounts.spotify.com/en/logout', '_blank');
+  logout();
+  if (spotifyLogout) {
+    setTimeout(() => {
+      spotifyLogout.close();
+      location.replace(location.pathname);
+    }, 2500);
+  } else {
+    location.replace(location.pathname);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('redirect-uri').textContent = REDIRECT_URI;
+  document.getElementById('logout-confirm').addEventListener('click', finishLogout);
+  document.getElementById('logout-cancel').addEventListener('click', closeLogoutModal);
+  document.getElementById('logout-modal').addEventListener('click', event => {
+    if (event.target.id === 'logout-modal') closeLogoutModal();
+  });
+  document.addEventListener('keydown', event => {
+    const modal = document.getElementById('logout-modal');
+    if (event.key === 'Escape' && !modal.hidden) closeLogoutModal();
+  });
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
     runPlayerAction(() => player.togglePlay());
@@ -203,10 +242,7 @@ async function showApp() {
   }
   const logoutButton = document.createElement('button');
   logoutButton.textContent = 'Salir';
-  logoutButton.addEventListener('click', () => {
-    logout();
-    location.replace(location.pathname);
-  });
+  logoutButton.addEventListener('click', showLogoutModal);
   userArea.appendChild(logoutButton);
   await loadPlaylists();
 }
