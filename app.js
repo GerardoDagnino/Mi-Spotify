@@ -131,10 +131,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     runPlayerAction(() => player.togglePlay());
   });
   document.getElementById('prev-btn').addEventListener('click', () => {
-    runPlayerAction(() => player.previousTrack());
+    runPlayerActionWithSync(() => player.previousTrack());
   });
   document.getElementById('next-btn').addEventListener('click', () => {
-    runPlayerAction(() => player.nextTrack());
+    runPlayerActionWithSync(() => player.nextTrack());
   });
   document.getElementById('shuffle-btn').addEventListener('click', toggleShuffle);
   document.getElementById('repeat-btn').addEventListener('click', cycleRepeat);
@@ -526,18 +526,22 @@ async function searchTracks() {
   }
 }
 
-async function playUris(uris) {
+async function playUris(uris, quiet = false) {
   if (!deviceId) {
-    document.getElementById('device-info').textContent = 'El reproductor aún no está listo.';
-    return;
+    if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
+    return false;
   }
   try {
     await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
       body: JSON.stringify({ uris: uris })
     });
+    return true;
   } catch (error) {
-    setDeviceInfo('Red bloqueada: inicia la canción desde tu móvil eligiendo este navegador como dispositivo; luego usa los controles.');
+    if (!quiet) {
+      setDeviceInfo('Red bloqueada: inicia la canción desde tu móvil eligiendo este navegador como dispositivo; luego usa los controles.');
+    }
+    return false;
   }
 }
 
@@ -562,19 +566,26 @@ async function cycleRepeat() {
   try {
     await api('/v1/me/player/repeat?state=' + next, { method: 'PUT' });
   } catch (error) {
-    setDeviceInfo('Repetir activado en la web; Spotify no aceptó el cambio por la red.');
+    setDeviceInfo('Repetir: canción activado.');
   }
 }
 
-function handleTrackRepeat(state) {
+async function handleTrackRepeat(state) {
   if (repeatState !== 'track' || repeatRestarting) return;
   if (!state.paused || !state.duration) return;
   if (state.duration - state.position > 2500) return;
   repeatRestarting = true;
-  player.seek(0)
-    .then(() => player.togglePlay())
-    .catch(error => setDeviceInfo(error.message))
-    .finally(() => setTimeout(() => { repeatRestarting = false; }, 800));
+  const uri = currentTrack && currentTrack.uri;
+  const started = uri ? await playUris([uri], true) : false;
+  if (!started) {
+    try {
+      await player.seek(0);
+      await player.togglePlay();
+    } catch (error) {
+      setDeviceInfo(error.message || 'No se pudo repetir la canción.');
+    }
+  }
+  setTimeout(() => { repeatRestarting = false; }, 800);
 }
 
 function updatePlaybackButtons() {
@@ -619,13 +630,39 @@ function runPlayerAction(action) {
   }
 }
 
+async function syncCurrentTrackState() {
+  if (!player) return;
+  try {
+    const state = await player.getCurrentState();
+    if (!state || !state.track_window || !state.track_window.current_track) return;
+    const track = state.track_window.current_track;
+    currentTrack = track;
+    currentPaused = !!state.paused;
+    currentPosition = state.position || 0;
+    currentDuration = state.duration || 0;
+    updatePlaybackButtons();
+    updateMediaSession(track, state);
+    renderMiniPlayer();
+  } catch (error) {}
+}
+
+function runPlayerActionWithSync(action) {
+  runPlayerAction(() => {
+    const result = action();
+    if (result && typeof result.then === 'function') {
+      result.then(() => setTimeout(syncCurrentTrackState, 250));
+    }
+    return result;
+  });
+}
+
 function setupMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const handlers = {
     play: () => { if (currentPaused) runPlayerAction(() => player.togglePlay()); },
     pause: () => { if (!currentPaused) runPlayerAction(() => player.togglePlay()); },
-    previoustrack: () => runPlayerAction(() => player.previousTrack()),
-    nexttrack: () => runPlayerAction(() => player.nextTrack()),
+    previoustrack: () => runPlayerActionWithSync(() => player.previousTrack()),
+    nexttrack: () => runPlayerActionWithSync(() => player.nextTrack()),
     seekto: details => {
       if (typeof details.seekTime === 'number') {
         runPlayerAction(() => player.seek(details.seekTime * 1000));
@@ -876,9 +913,9 @@ async function openMiniPlayer() {
     await toggleShuffle();
     renderMiniPlayer();
   });
-  doc.getElementById('pip-prev').addEventListener('click', () => runPlayerAction(() => player.previousTrack()));
+  doc.getElementById('pip-prev').addEventListener('click', () => runPlayerActionWithSync(() => player.previousTrack()));
   doc.getElementById('pip-play').addEventListener('click', () => runPlayerAction(() => player.togglePlay()));
-  doc.getElementById('pip-next').addEventListener('click', () => runPlayerAction(() => player.nextTrack()));
+  doc.getElementById('pip-next').addEventListener('click', () => runPlayerActionWithSync(() => player.nextTrack()));
   doc.getElementById('pip-repeat').addEventListener('click', async () => {
     await cycleRepeat();
     renderMiniPlayer();
