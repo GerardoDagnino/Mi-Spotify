@@ -448,7 +448,10 @@ async function updateProgressFromPlayer() {
   if (!player) return;
   try {
     const state = await player.getCurrentState();
-    if (state) updateProgress(state.position, state.duration);
+    if (state) {
+      updateProgress(state.position, state.duration);
+      if (repeatState === 'track') handleTrackRepeat(state);
+    }
   } catch (error) {}
 }
 
@@ -572,10 +575,11 @@ async function cycleRepeat() {
 
 async function handleTrackRepeat(state) {
   if (repeatState !== 'track' || repeatRestarting) return;
-  if (!state.paused || !state.duration) return;
-  if (state.duration - state.position > 2500) return;
+  if (!state || !state.duration) return;
+  if (state.duration - state.position > 1500) return;
   repeatRestarting = true;
-  const uri = currentTrack && currentTrack.uri;
+  const track = state.track_window && state.track_window.current_track;
+  const uri = (track && track.uri) || (currentTrack && currentTrack.uri);
   const started = uri ? await playUris([uri], true) : false;
   if (!started) {
     try {
