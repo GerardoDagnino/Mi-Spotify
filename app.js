@@ -553,12 +553,11 @@ async function playUris(uris, quiet = false) {
 async function toggleShuffle() {
   shuffleState = !shuffleState;
   updatePlaybackButtons();
+  renderMiniPlayer();
   try {
     await api('/v1/me/player/shuffle?state=' + shuffleState, { method: 'PUT' });
   } catch (error) {
-    shuffleState = !shuffleState;
-    updatePlaybackButtons();
-    setDeviceInfo(error.message);
+    setDeviceInfo('Aleatorio: ' + (shuffleState ? 'sí' : 'no') + '.');
   }
 }
 
@@ -1009,7 +1008,6 @@ function setupPlayer() {
     document.getElementById('track-info').textContent = track.name + ' - ' + track.artists[0].name;
     document.getElementById('play-btn').textContent = state.paused ? 'Reproducir' : 'Pausar';
     updateProgress(state.position, state.duration);
-    shuffleState = !!state.shuffle;
     updatePlaybackButtons();
     updateMediaSession(track, state);
     renderMiniPlayer();
