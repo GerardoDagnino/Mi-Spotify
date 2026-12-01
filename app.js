@@ -154,6 +154,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('volume').addEventListener('input', event => {
     currentVolume = Number(event.target.value) / 100;
     if (player) player.setVolume(currentVolume);
+    syncVolumeControls();
   });
   document.getElementById('progress').addEventListener('input', event => {
     seeking = true;
@@ -204,7 +205,7 @@ async function showApp() {
   logoutButton.textContent = 'Salir';
   logoutButton.addEventListener('click', () => {
     logout();
-    location.reload();
+    location.replace(location.pathname);
   });
   userArea.appendChild(logoutButton);
   await loadPlaylists();
@@ -748,7 +749,7 @@ function updateMediaSession(track, state) {
       });
     } catch (error) {}
   }
-  document.title = track.name + ' - Mi Spotify';
+  document.title = track.name + ' - Spotify';
 }
 
 async function openMiniPlayer() {
@@ -761,29 +762,35 @@ async function openMiniPlayer() {
     return;
   }
   try {
-    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 340, height: 190 });
+    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 300, height: 300 });
   } catch (error) {
     setDeviceInfo('No se pudo abrir el mini reproductor.');
     return;
   }
 
   const doc = pipWindow.document;
-  doc.title = 'Mi Spotify';
+  doc.title = 'Spotify';
   doc.body.innerHTML = `
     <div class="pip">
-      <img id="pip-art" alt="">
-      <div class="pip-info">
-        <strong id="pip-title">Sin reproducción</strong>
-        <span id="pip-artist"></span>
-        <input id="pip-progress" type="range" min="0" max="1" value="0" step="1" aria-label="Progreso">
-        <div class="pip-times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
-        <div class="pip-controls">
-          <button id="pip-shuffle" aria-label="Aleatorio">&#8644;</button>
-          <button id="pip-prev" aria-label="Anterior">&#9198;</button>
-          <button id="pip-play" aria-label="Reproducir o pausar">&#9654;</button>
-          <button id="pip-next" aria-label="Siguiente">&#9197;</button>
-          <button id="pip-repeat" aria-label="Repetir canción">&#8635;</button>
+      <div class="pip-top">
+        <img id="pip-art" alt="">
+        <div class="pip-info">
+          <strong id="pip-title">Sin reproducción</strong>
+          <span id="pip-artist"></span>
+          <input id="pip-progress" type="range" min="0" max="1" value="0" step="1" aria-label="Progreso">
+          <div class="pip-times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
+          <div class="pip-controls">
+            <button id="pip-shuffle" aria-label="Aleatorio">&#8644;</button>
+            <button id="pip-prev" aria-label="Anterior">&#9198;</button>
+            <button id="pip-play" aria-label="Reproducir o pausar">&#9654;</button>
+            <button id="pip-next" aria-label="Siguiente">&#9197;</button>
+            <button id="pip-repeat" aria-label="Repetir canción">&#8635;</button>
+          </div>
         </div>
+      </div>
+      <div class="pip-volume-row">
+        <span aria-hidden="true">&#9835;</span>
+        <input id="pip-volume" type="range" min="0" max="100" value="80" aria-label="Volumen">
       </div>
     </div>`;
 
@@ -806,22 +813,29 @@ async function openMiniPlayer() {
     }
     .pip {
       display: flex;
-      gap: clamp(8px, 3vw, 18px);
-      align-items: center;
+      flex-direction: column;
+      gap: clamp(8px, 3vw, 14px);
       width: 100%;
       height: 100%;
       min-height: 0;
-      padding: clamp(9px, 3vw, 18px);
+      padding: clamp(10px, 3vw, 16px);
       border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: clamp(12px, 4vw, 22px);
+      border-radius: clamp(14px, 5vw, 24px);
       background: linear-gradient(145deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.025));
       box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
       overflow: hidden;
     }
+    .pip-top {
+      display: flex;
+      gap: clamp(8px, 3vw, 14px);
+      align-items: center;
+      flex: 1;
+      min-height: 0;
+    }
     #pip-art {
-      width: min(30vw, 58vh, 124px);
-      height: min(30vw, 58vh, 124px);
-      border-radius: clamp(8px, 2.4vw, 14px);
+      width: min(40vw, 42vh, 132px);
+      height: min(40vw, 42vh, 132px);
+      border-radius: clamp(8px, 2.6vw, 14px);
       object-fit: cover;
       background: #242424;
       flex-shrink: 0;
@@ -836,7 +850,7 @@ async function openMiniPlayer() {
       gap: clamp(2px, 1vh, 6px);
     }
     #pip-title {
-      font-size: clamp(12px, 4.1vw, 17px);
+      font-size: clamp(12px, 4.3vw, 17px);
       font-weight: 700;
       letter-spacing: -0.2px;
       white-space: nowrap;
@@ -850,7 +864,7 @@ async function openMiniPlayer() {
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #pip-progress {
+    #pip-progress, #pip-volume {
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
@@ -860,7 +874,7 @@ async function openMiniPlayer() {
       background: linear-gradient(to right, #1ed760 var(--progress, 0%), #3d3d3d var(--progress, 0%));
       cursor: pointer;
     }
-    #pip-progress::-webkit-slider-thumb {
+    #pip-progress::-webkit-slider-thumb, #pip-volume::-webkit-slider-thumb {
       -webkit-appearance: none;
       width: clamp(10px, 3vw, 14px);
       height: clamp(10px, 3vw, 14px);
@@ -869,7 +883,7 @@ async function openMiniPlayer() {
       border: 2px solid #1ed760;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
     }
-    #pip-progress::-moz-range-thumb {
+    #pip-progress::-moz-range-thumb, #pip-volume::-moz-range-thumb {
       width: clamp(10px, 3vw, 14px);
       height: clamp(10px, 3vw, 14px);
       border-radius: 50%;
@@ -891,7 +905,7 @@ async function openMiniPlayer() {
     }
     .pip-controls button {
       min-width: 0;
-      height: clamp(26px, 8vh, 40px);
+      height: clamp(26px, 8vh, 38px);
       border: 0;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
@@ -918,9 +932,19 @@ async function openMiniPlayer() {
       font-weight: 700;
       box-shadow: 0 0 18px rgba(30, 215, 96, 0.4);
     }
-    @media (max-width: 230px), (max-height: 130px) {
+    .pip-volume-row {
+      display: flex;
+      align-items: center;
+      gap: clamp(6px, 2vw, 10px);
+      padding-top: clamp(6px, 2vh, 10px);
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      color: #1ed760;
+      font-size: clamp(13px, 4vw, 17px);
+    }
+    @media (max-width: 230px), (max-height: 180px) {
       #pip-artist, .pip-times { display: none; }
       #pip-title { font-size: clamp(10px, 3.6vw, 13px); }
+      #pip-art { width: min(34vw, 38vh, 96px); height: min(34vw, 38vh, 96px); }
       .pip-controls button { height: clamp(24px, 9vh, 30px); }
     }`;
   doc.head.appendChild(style);
@@ -934,7 +958,8 @@ async function openMiniPlayer() {
     duration: doc.getElementById('pip-duration'),
     play: doc.getElementById('pip-play'),
     shuffle: doc.getElementById('pip-shuffle'),
-    repeat: doc.getElementById('pip-repeat')
+    repeat: doc.getElementById('pip-repeat'),
+    volume: doc.getElementById('pip-volume')
   };
 
   pipNodes.progress.addEventListener('input', event => {
@@ -948,6 +973,11 @@ async function openMiniPlayer() {
     const value = Number(event.target.value);
     runPlayerAction(() => player.seek(value));
     pipSeeking = false;
+  });
+  pipNodes.volume.addEventListener('input', event => {
+    currentVolume = Number(event.target.value) / 100;
+    if (player) player.setVolume(currentVolume);
+    syncVolumeControls();
   });
 
   doc.getElementById('pip-shuffle').addEventListener('click', async () => {
@@ -968,6 +998,7 @@ async function openMiniPlayer() {
     pipSeeking = false;
   });
 
+  syncVolumeControls();
   renderMiniPlayer();
 }
 
@@ -991,6 +1022,16 @@ function renderMiniPlayer() {
   updateMiniProgress(currentPosition, currentDuration);
 }
 
+function syncVolumeControls() {
+  const value = Math.round(currentVolume * 100);
+  const mainVolume = document.getElementById('volume');
+  if (mainVolume) mainVolume.value = value;
+  if (pipNodes && pipNodes.volume) {
+    pipNodes.volume.value = value;
+    pipNodes.volume.style.setProperty('--progress', value + '%');
+  }
+}
+
 function updateMiniProgress(position, duration) {
   if (!pipNodes) return;
   const total = duration || 0;
@@ -1006,7 +1047,7 @@ function updateMiniProgress(position, duration) {
 
 function setupPlayer() {
   player = new Spotify.Player({
-    name: 'Mi Spotify en GitHub',
+    name: 'Spotify Web',
     getOAuthToken: callback => {
       getValidAccessToken().then(token => callback(token)).catch(() => callback(''));
     },

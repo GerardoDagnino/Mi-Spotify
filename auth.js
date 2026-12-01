@@ -52,7 +52,8 @@ async function startLogin(scopes) {
     redirect_uri: REDIRECT_URI,
     state: state,
     code_challenge_method: 'S256',
-    code_challenge: challenge
+    code_challenge: challenge,
+    show_dialog: 'true'
   });
   if (scopes.length) params.set('scope', scopes.join(' '));
 
