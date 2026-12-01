@@ -12,6 +12,7 @@ let currentDuration = 0;
 let currentTrack = null;
 let pipWindow = null;
 let pipNodes = null;
+let pipSeeking = false;
 const OWNER_EMAIL = 'gerardoangecala@gmail.com';
 const OWNER_KEY = 'mi_spotify_owner';
 const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
@@ -556,12 +557,11 @@ async function cycleRepeat() {
   const next = states[(states.indexOf(repeatState) + 1) % states.length];
   repeatState = next;
   updatePlaybackButtons();
+  renderMiniPlayer();
   try {
     await api('/v1/me/player/repeat?state=' + next, { method: 'PUT' });
   } catch (error) {
-    repeatState = states[(states.indexOf(repeatState) - 1 + states.length) % states.length];
-    updatePlaybackButtons();
-    setDeviceInfo(error.message);
+    setDeviceInfo('Repetir activado en la web; Spotify no aceptó el cambio por la red.');
   }
 }
 
@@ -679,7 +679,7 @@ async function openMiniPlayer() {
       <div class="pip-info">
         <strong id="pip-title">Sin reproducción</strong>
         <span id="pip-artist"></span>
-        <div class="pip-bar"><div id="pip-fill"></div></div>
+        <input id="pip-progress" type="range" min="0" max="1" value="0" step="1" aria-label="Progreso">
         <div class="pip-times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
         <div class="pip-controls">
           <button id="pip-shuffle" aria-label="Aleatorio">&#8644;</button>
@@ -696,30 +696,40 @@ async function openMiniPlayer() {
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; }
     body {
-      background: #121212;
+      background:
+        radial-gradient(circle at 12% 8%, rgba(30, 215, 96, 0.2), transparent 42%),
+        radial-gradient(circle at 88% 92%, rgba(80, 120, 255, 0.18), transparent 46%),
+        #0b0b0b;
       color: #ffffff;
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
       display: flex;
       align-items: stretch;
       justify-content: center;
       overflow: hidden;
+      padding: clamp(6px, 2vw, 10px);
     }
     .pip {
       display: flex;
-      gap: clamp(8px, 3vw, 16px);
+      gap: clamp(8px, 3vw, 18px);
       align-items: center;
       width: 100%;
       height: 100%;
       min-height: 0;
-      padding: clamp(8px, 3vw, 16px);
+      padding: clamp(9px, 3vw, 18px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: clamp(12px, 4vw, 22px);
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.025));
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
     }
     #pip-art {
-      width: min(30vw, 60vh, 120px);
-      height: min(30vw, 60vh, 120px);
-      border-radius: clamp(6px, 2vw, 12px);
+      width: min(30vw, 58vh, 124px);
+      height: min(30vw, 58vh, 124px);
+      border-radius: clamp(8px, 2.4vw, 14px);
       object-fit: cover;
-      background: #2a2a2a;
+      background: #242424;
       flex-shrink: 0;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
     }
     .pip-info {
       min-width: 0;
@@ -727,73 +737,95 @@ async function openMiniPlayer() {
       display: flex;
       flex-direction: column;
       justify-content: center;
-      gap: clamp(2px, 1vh, 5px);
+      gap: clamp(2px, 1vh, 6px);
     }
     #pip-title {
-      font-size: clamp(11px, 4vw, 16px);
+      font-size: clamp(12px, 4.1vw, 17px);
+      font-weight: 700;
+      letter-spacing: -0.2px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     #pip-artist {
-      color: #b3b3b3;
+      color: #b8b8b8;
       font-size: clamp(9px, 3.2vw, 12px);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .pip-bar {
-      height: clamp(3px, 1.2vh, 5px);
-      background: #3a3a3a;
+    #pip-progress {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: clamp(4px, 1.4vh, 6px);
+      margin: clamp(4px, 1.4vh, 8px) 0 0;
       border-radius: 99px;
-      overflow: hidden;
-      margin-top: clamp(2px, 1vh, 5px);
+      background: linear-gradient(to right, #1ed760 var(--progress, 0%), #3d3d3d var(--progress, 0%));
+      cursor: pointer;
     }
-    #pip-fill {
-      height: 100%;
-      width: 0;
-      background: #1ed760;
-      border-radius: 99px;
-      transition: width 0.2s linear;
+    #pip-progress::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: clamp(10px, 3vw, 14px);
+      height: clamp(10px, 3vw, 14px);
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #1ed760;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    }
+    #pip-progress::-moz-range-thumb {
+      width: clamp(10px, 3vw, 14px);
+      height: clamp(10px, 3vw, 14px);
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #1ed760;
     }
     .pip-times {
       display: flex;
       justify-content: space-between;
-      color: #9a9a9a;
+      color: #8f8f8f;
       font-size: clamp(8px, 2.6vw, 10px);
+      font-variant-numeric: tabular-nums;
     }
     .pip-controls {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: clamp(3px, 1.5vw, 8px);
-      margin-top: clamp(2px, 1vh, 5px);
+      gap: clamp(4px, 1.8vw, 9px);
+      margin-top: clamp(3px, 1.2vh, 7px);
     }
     .pip-controls button {
       min-width: 0;
+      height: clamp(26px, 8vh, 40px);
       border: 0;
-      border-radius: clamp(5px, 1.5vw, 9px);
-      background: #2a2a2a;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
       color: #ffffff;
-      padding: clamp(4px, 1.8vh, 8px) 0;
       font-size: clamp(12px, 4vw, 18px);
       line-height: 1;
+      display: grid;
+      place-items: center;
       cursor: pointer;
+      transition: background 0.18s ease, transform 0.18s ease, color 0.18s ease;
     }
     .pip-controls button:hover {
-      background: #3a3a3a;
+      background: rgba(255, 255, 255, 0.18);
+      transform: translateY(-1px);
     }
     .pip-controls button.active {
       background: #1ed760;
       color: #000000;
+      box-shadow: 0 0 14px rgba(30, 215, 96, 0.35);
     }
     #pip-play {
       background: #1ed760;
       color: #000000;
       font-weight: 700;
+      box-shadow: 0 0 18px rgba(30, 215, 96, 0.4);
     }
     @media (max-width: 230px), (max-height: 130px) {
       #pip-artist, .pip-times { display: none; }
       #pip-title { font-size: clamp(10px, 3.6vw, 13px); }
+      .pip-controls button { height: clamp(24px, 9vh, 30px); }
     }`;
   doc.head.appendChild(style);
 
@@ -801,13 +833,26 @@ async function openMiniPlayer() {
     art: doc.getElementById('pip-art'),
     title: doc.getElementById('pip-title'),
     artist: doc.getElementById('pip-artist'),
-    fill: doc.getElementById('pip-fill'),
+    progress: doc.getElementById('pip-progress'),
     current: doc.getElementById('pip-current'),
     duration: doc.getElementById('pip-duration'),
     play: doc.getElementById('pip-play'),
     shuffle: doc.getElementById('pip-shuffle'),
     repeat: doc.getElementById('pip-repeat')
   };
+
+  pipNodes.progress.addEventListener('input', event => {
+    pipSeeking = true;
+    const value = Number(event.target.value);
+    const max = Number(event.target.max) || 1;
+    pipNodes.progress.style.setProperty('--progress', (value / max) * 100 + '%');
+    pipNodes.current.textContent = formatTime(value);
+  });
+  pipNodes.progress.addEventListener('change', event => {
+    const value = Number(event.target.value);
+    if (player) player.seek(value).catch(error => setDeviceInfo(error.message));
+    pipSeeking = false;
+  });
 
   doc.getElementById('pip-shuffle').addEventListener('click', async () => {
     await toggleShuffle();
@@ -824,6 +869,7 @@ async function openMiniPlayer() {
   pipWindow.addEventListener('pagehide', () => {
     pipWindow = null;
     pipNodes = null;
+    pipSeeking = false;
   });
 
   renderMiniPlayer();
@@ -852,10 +898,14 @@ function renderMiniPlayer() {
 function updateMiniProgress(position, duration) {
   if (!pipNodes) return;
   const total = duration || 0;
-  const percent = total ? Math.min(100, Math.max(0, (position / total) * 100)) : 0;
-  pipNodes.fill.style.width = percent + '%';
-  pipNodes.current.textContent = formatTime(position || 0);
   pipNodes.duration.textContent = formatTime(total);
+  if (pipSeeking) return;
+  const current = Math.min(position || 0, total);
+  const percent = total ? Math.max(0, Math.min(100, (current / total) * 100)) : 0;
+  pipNodes.progress.max = Math.max(total, 1);
+  pipNodes.progress.value = current;
+  pipNodes.progress.style.setProperty('--progress', percent + '%');
+  pipNodes.current.textContent = formatTime(current);
 }
 
 function setupPlayer() {
