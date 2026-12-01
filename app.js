@@ -14,6 +14,7 @@ let pipWindow = null;
 let pipNodes = null;
 let pipSeeking = false;
 let playerHasState = false;
+let currentVolume = 0.8;
 const OWNER_EMAIL = 'gerardoangecala@gmail.com';
 const OWNER_KEY = 'mi_spotify_owner';
 const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
@@ -151,7 +152,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (event.key === 'Enter') searchTracks();
   });
   document.getElementById('volume').addEventListener('input', event => {
-    if (player) player.setVolume(Number(event.target.value) / 100);
+    currentVolume = Number(event.target.value) / 100;
+    if (player) player.setVolume(currentVolume);
   });
   document.getElementById('progress').addEventListener('input', event => {
     seeking = true;
@@ -161,7 +163,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     runPlayerAction(() => player.seek(Number(event.target.value)));
     seeking = false;
   });
-  setInterval(updateProgressFromPlayer, 1000);
+  setInterval(updateProgressFromPlayer, 250);
 
   try {
     const code = parseCallback();
@@ -576,20 +578,25 @@ async function cycleRepeat() {
 async function handleTrackRepeat(state) {
   if (repeatState !== 'track' || repeatRestarting) return;
   if (!state || !state.duration) return;
-  if (state.duration - state.position > 1500) return;
+  if (state.duration - state.position > 300) return;
+  const shouldResume = !!state.paused;
   repeatRestarting = true;
-  const track = state.track_window && state.track_window.current_track;
-  const uri = (track && track.uri) || (currentTrack && currentTrack.uri);
-  const started = uri ? await playUris([uri], true) : false;
-  if (!started) {
-    try {
-      await player.seek(0);
-      await player.togglePlay();
-    } catch (error) {
-      setDeviceInfo(error.message || 'No se pudo repetir la canción.');
-    }
+  try {
+    await player.setVolume(0);
+    await player.seek(0);
+    if (shouldResume) await player.togglePlay();
+    const target = currentVolume;
+    let value = 0;
+    const timer = setInterval(() => {
+      value = Math.min(target, value + Math.max(0.04, target / 6));
+      player.setVolume(value);
+      if (value >= target) clearInterval(timer);
+    }, 40);
+  } catch (error) {
+    player.setVolume(currentVolume);
+    setDeviceInfo(error.message || 'No se pudo repetir la canción.');
   }
-  setTimeout(() => { repeatRestarting = false; }, 800);
+  setTimeout(() => { repeatRestarting = false; }, 600);
 }
 
 function updatePlaybackButtons() {
