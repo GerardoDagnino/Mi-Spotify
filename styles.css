@@ -923,11 +923,6 @@ body.light .embed-card {
   line-height: 1.5;
 }
 
-.logout-card .logout-note {
-  color: #9f9f9f;
-  font-size: 13px;
-}
-
 .logout-actions {
   display: flex;
   justify-content: center;
