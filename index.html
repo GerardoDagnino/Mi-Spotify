@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mi Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
   <header>
@@ -56,29 +56,37 @@
 
   <footer id="player-bar" hidden>
     <div class="now-playing">
-      <div id="track-info">Ninguna canción en reproducción</div>
-      <div class="progress-row">
-        <span id="current-time">0:00</span>
-        <input id="progress" type="range" min="0" max="100" value="0" aria-label="Progreso de la canción" />
-        <span id="duration-time">0:00</span>
+      <img id="player-art" class="player-art" alt="">
+      <div class="now-playing-body">
+        <div id="track-info" class="track-meta">
+          <strong id="track-title">Ninguna canción en reproducción</strong>
+          <span id="track-artist"></span>
+        </div>
+        <div class="progress-row">
+          <span id="current-time">0:00</span>
+          <input id="progress" type="range" min="0" max="1" value="0" step="1" aria-label="Progreso de la canción" />
+          <span id="duration-time">0:00</span>
+        </div>
       </div>
     </div>
     <div class="controls">
-      <button id="shuffle-btn" class="control-btn" title="Reproducción aleatoria">Aleatorio: no</button>
-      <button id="prev-btn" class="control-btn">Anterior</button>
-      <button id="play-btn" class="primary play-button">Reproducir</button>
-      <button id="next-btn" class="control-btn">Siguiente</button>
-      <button id="repeat-btn" class="control-btn" title="Repetir canción">Repetir: no</button>
-      <button id="pip-btn" class="control-btn" title="Abrir mini reproductor flotante">Mini player</button>
+      <button id="shuffle-btn" class="control-btn icon-btn" aria-label="Aleatorio">&#8644;</button>
+      <button id="prev-btn" class="control-btn icon-btn" aria-label="Anterior">&#9198;</button>
+      <button id="play-btn" class="primary play-button" aria-label="Reproducir o pausar">&#9654;</button>
+      <button id="next-btn" class="control-btn icon-btn" aria-label="Siguiente">&#9197;</button>
+      <button id="repeat-btn" class="control-btn icon-btn" aria-label="Repetir canción">&#8635;</button>
     </div>
     <div class="volume-area">
-      <label class="volume"><span>Volumen</span><input id="volume" type="range" min="0" max="100" value="80" /></label>
+      <div class="volume-row">
+        <label class="volume" aria-label="Volumen"><input id="volume" type="range" min="0" max="100" value="80" /></label>
+        <button id="pip-btn" class="control-btn icon-btn" aria-label="Abrir mini reproductor flotante">&#10697;</button>
+      </div>
       <div id="device-info">Conectando…</div>
     </div>
   </footer>
 
   <script src="auth.js?v=11"></script>
-  <script src="app.js?v=33"></script>
+  <script src="app.js?v=34"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>

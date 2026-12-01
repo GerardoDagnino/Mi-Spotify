@@ -157,7 +157,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('progress').addEventListener('input', event => {
     seeking = true;
-    document.getElementById('current-time').textContent = formatTime(Number(event.target.value));
+    const value = Number(event.target.value);
+    const max = Number(event.target.max) || 1;
+    event.target.style.setProperty('--progress', (value / max) * 100 + '%');
+    document.getElementById('current-time').textContent = formatTime(value);
   });
   document.getElementById('progress').addEventListener('change', event => {
     runPlayerAction(() => player.seek(Number(event.target.value)));
@@ -441,6 +444,8 @@ function updateProgress(position, duration) {
   const bar = document.getElementById('progress');
   bar.max = Math.max(duration || 0, 1);
   bar.value = position || 0;
+  const progress = duration ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0;
+  bar.style.setProperty('--progress', progress + '%');
   document.getElementById('current-time').textContent = formatTime(position || 0);
   document.getElementById('duration-time').textContent = formatTime(duration || 0);
   updateMiniProgress(position, duration);
@@ -599,9 +604,17 @@ async function handleTrackRepeat(state) {
 }
 
 function updatePlaybackButtons() {
-  document.getElementById('shuffle-btn').textContent = 'Aleatorio: ' + (shuffleState ? 'sí' : 'no');
-  const labels = { off: 'no', track: 'canción' };
-  document.getElementById('repeat-btn').textContent = 'Repetir: ' + labels[repeatState];
+  const shuffleButton = document.getElementById('shuffle-btn');
+  shuffleButton.textContent = '\u21C4';
+  shuffleButton.classList.toggle('active', shuffleState);
+  shuffleButton.setAttribute('aria-label', 'Aleatorio: ' + (shuffleState ? 'sí' : 'no'));
+
+  const repeatButton = document.getElementById('repeat-btn');
+  repeatButton.textContent = repeatState === 'track' ? '\u21BB\u00B9' : '\u21BB';
+  repeatButton.classList.toggle('active', repeatState === 'track');
+  repeatButton.setAttribute('aria-label', 'Repetir: ' + (repeatState === 'track' ? 'canción' : 'no'));
+
+  document.getElementById('play-btn').textContent = currentPaused ? '\u25B6' : '\u275A\u275A';
 }
 
 async function playContext(contextUri, trackUri) {
@@ -688,11 +701,29 @@ function setupMediaSession() {
   }
 }
 
+function updatePlayerArt(track) {
+  const art = document.getElementById('player-art');
+  const images = (track.album && track.album.images) || track.images || [];
+  if (images.length) {
+    art.src = images[images.length - 1].url;
+    art.hidden = false;
+  } else {
+    art.removeAttribute('src');
+    art.hidden = true;
+  }
+  document.getElementById('track-title').textContent = track.name || 'Sin título';
+  document.getElementById('track-artist').textContent =
+    (track.artists || []).map(artist => artist.name).join(', ') ||
+    (track.album && track.album.name) ||
+    '';
+}
+
 function updateMediaSession(track, state) {
   currentTrack = track;
   currentPaused = !!state.paused;
   currentPosition = state.position || 0;
   currentDuration = state.duration || 0;
+  updatePlayerArt(track);
   if (!('mediaSession' in navigator)) return;
   if ('MediaMetadata' in window) {
     const artwork = (track.album && track.album.images) || [];
@@ -1005,11 +1036,9 @@ function setupPlayer() {
     }
     playerHasState = true;
     const track = state.track_window.current_track;
-    document.getElementById('track-info').textContent = track.name + ' - ' + track.artists[0].name;
-    document.getElementById('play-btn').textContent = state.paused ? 'Reproducir' : 'Pausar';
     updateProgress(state.position, state.duration);
-    updatePlaybackButtons();
     updateMediaSession(track, state);
+    updatePlaybackButtons();
     renderMiniPlayer();
     handleTrackRepeat(state);
   });
