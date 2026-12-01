@@ -13,6 +13,7 @@ let currentTrack = null;
 let pipWindow = null;
 let pipNodes = null;
 let pipSeeking = false;
+let playerHasState = false;
 const OWNER_EMAIL = 'gerardoangecala@gmail.com';
 const OWNER_KEY = 'mi_spotify_owner';
 const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
@@ -127,13 +128,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('redirect-uri').textContent = REDIRECT_URI;
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
-    if (player) player.togglePlay();
+    runPlayerAction(() => player.togglePlay());
   });
   document.getElementById('prev-btn').addEventListener('click', () => {
-    if (player) player.previousTrack();
+    runPlayerAction(() => player.previousTrack());
   });
   document.getElementById('next-btn').addEventListener('click', () => {
-    if (player) player.nextTrack();
+    runPlayerAction(() => player.nextTrack());
   });
   document.getElementById('shuffle-btn').addEventListener('click', toggleShuffle);
   document.getElementById('repeat-btn').addEventListener('click', cycleRepeat);
@@ -157,7 +158,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('current-time').textContent = formatTime(Number(event.target.value));
   });
   document.getElementById('progress').addEventListener('change', event => {
-    if (player) player.seek(Number(event.target.value)).catch(error => setDeviceInfo(error.message));
+    runPlayerAction(() => player.seek(Number(event.target.value)));
     seeking = false;
   });
   setInterval(updateProgressFromPlayer, 1000);
@@ -603,18 +604,35 @@ function setDeviceInfo(message) {
   document.getElementById('device-info').textContent = message;
 }
 
+function runPlayerAction(action) {
+  if (!player || !deviceId || !playerHasState) {
+    setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
+    return;
+  }
+  try {
+    const result = action();
+    if (result && typeof result.catch === 'function') {
+      result.catch(error => setDeviceInfo(error.message || 'No se pudo controlar la reproducción.'));
+    }
+  } catch (error) {
+    setDeviceInfo(error.message || 'No se pudo controlar la reproducción.');
+  }
+}
+
 function setupMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const handlers = {
-    play: () => { if (currentPaused) player.togglePlay(); },
-    pause: () => { if (!currentPaused) player.togglePlay(); },
-    previoustrack: () => player.previousTrack(),
-    nexttrack: () => player.nextTrack(),
+    play: () => { if (currentPaused) runPlayerAction(() => player.togglePlay()); },
+    pause: () => { if (!currentPaused) runPlayerAction(() => player.togglePlay()); },
+    previoustrack: () => runPlayerAction(() => player.previousTrack()),
+    nexttrack: () => runPlayerAction(() => player.nextTrack()),
     seekto: details => {
-      if (typeof details.seekTime === 'number') player.seek(details.seekTime * 1000);
+      if (typeof details.seekTime === 'number') {
+        runPlayerAction(() => player.seek(details.seekTime * 1000));
+      }
     },
-    seekbackward: () => player.seek(Math.max(0, currentPosition - 10000)),
-    seekforward: () => player.seek(Math.min(currentDuration, currentPosition + 10000))
+    seekbackward: () => runPlayerAction(() => player.seek(Math.max(0, currentPosition - 10000))),
+    seekforward: () => runPlayerAction(() => player.seek(Math.min(currentDuration, currentPosition + 10000)))
   };
   for (const [action, handler] of Object.entries(handlers)) {
     try {
@@ -850,7 +868,7 @@ async function openMiniPlayer() {
   });
   pipNodes.progress.addEventListener('change', event => {
     const value = Number(event.target.value);
-    if (player) player.seek(value).catch(error => setDeviceInfo(error.message));
+    runPlayerAction(() => player.seek(value));
     pipSeeking = false;
   });
 
@@ -858,9 +876,9 @@ async function openMiniPlayer() {
     await toggleShuffle();
     renderMiniPlayer();
   });
-  doc.getElementById('pip-prev').addEventListener('click', () => player && player.previousTrack());
-  doc.getElementById('pip-play').addEventListener('click', () => player && player.togglePlay());
-  doc.getElementById('pip-next').addEventListener('click', () => player && player.nextTrack());
+  doc.getElementById('pip-prev').addEventListener('click', () => runPlayerAction(() => player.previousTrack()));
+  doc.getElementById('pip-play').addEventListener('click', () => runPlayerAction(() => player.togglePlay()));
+  doc.getElementById('pip-next').addEventListener('click', () => runPlayerAction(() => player.nextTrack()));
   doc.getElementById('pip-repeat').addEventListener('click', async () => {
     await cycleRepeat();
     renderMiniPlayer();
@@ -928,10 +946,17 @@ function setupPlayer() {
     }).catch(error => setDeviceInfo(error.message));
   });
 
-  player.addListener('not_ready', () => setDeviceInfo('Reproductor desconectado'));
+  player.addListener('not_ready', () => {
+    playerHasState = false;
+    setDeviceInfo('Reproductor desconectado');
+  });
 
   player.addListener('player_state_changed', state => {
-    if (!state || !state.track_window || !state.track_window.current_track) return;
+    if (!state || !state.track_window || !state.track_window.current_track) {
+      playerHasState = false;
+      return;
+    }
+    playerHasState = true;
     const track = state.track_window.current_track;
     document.getElementById('track-info').textContent = track.name + ' - ' + track.artists[0].name;
     document.getElementById('play-btn').textContent = state.paused ? 'Reproducir' : 'Pausar';
@@ -944,7 +969,11 @@ function setupPlayer() {
   });
 
   ['initialization_error', 'authentication_error', 'account_error', 'playback_error'].forEach(event => {
-    player.addListener(event, error => setDeviceInfo(error.message || event));
+    player.addListener(event, error => {
+      if (event === 'playback_error') return;
+      playerHasState = false;
+      setDeviceInfo(error.message || event);
+    });
   });
 
   player.setVolume(0.8);
