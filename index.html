@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=11" />
 </head>
 <body>
   <header>
@@ -14,6 +14,21 @@
     </div>
     <div id="user-area"></div>
   </header>
+
+  <aside id="diag-panel" class="diag-panel">
+    <button id="diag-toggle" class="diag-toggle" type="button" aria-expanded="false" aria-controls="diag-body">
+      <span id="diag-dot" class="diag-dot"></span>
+      <span>Diagnóstico de red</span>
+      <span id="diag-summary" class="diag-summary" aria-live="polite">Pendiente</span>
+    </button>
+    <div id="diag-body" class="diag-body" hidden>
+      <div class="diag-head">
+        <span id="diag-time">Se ejecuta al cargar la página</span>
+        <button id="diag-run" class="diag-run" type="button">Volver a probar</button>
+      </div>
+      <ul id="diag-list" class="diag-list"></ul>
+    </div>
+  </aside>
 
   <main>
     <section id="login-screen">
@@ -97,7 +112,7 @@
   </div>
 
   <script src="auth.js?v=12"></script>
-  <script src="app.js?v=36"></script>
+  <script src="app.js?v=37"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>

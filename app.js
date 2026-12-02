@@ -155,8 +155,190 @@ function finishLogout() {
   }
 }
 
+const DIAG_SPOTIFY_URL = 'https://api.spotify.com/v1/search?q=diagnostico&type=track&limit=1';
+let diagnosticsRunning = false;
+
+function diagError(error) {
+  return (error && (error.name || 'Error')) + ': ' + (error && error.message ? error.message : String(error));
+}
+
+async function diagFetch(url, init = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(url, { ...init, cache: 'no-store', signal: controller.signal });
+    let text = '';
+    try {
+      text = (await response.text()).slice(0, 220);
+    } catch (error) {}
+    return {
+      status: response.status,
+      type: response.headers.get('content-type') || '',
+      text: text
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function renderDiagnostics(results) {
+  const list = document.getElementById('diag-list');
+  if (!list) return;
+  list.innerHTML = '';
+  results.forEach(result => {
+    const item = document.createElement('li');
+    item.className = 'diag-item ' + result.kind;
+    const dot = document.createElement('span');
+    dot.className = 'diag-status';
+    const body = document.createElement('div');
+    const label = document.createElement('div');
+    label.className = 'diag-label';
+    label.textContent = result.label;
+    const detail = document.createElement('div');
+    detail.className = 'diag-detail';
+    detail.textContent = result.detail;
+    body.append(label, detail);
+    item.append(dot, body);
+    list.appendChild(item);
+  });
+}
+
+function updateDiagSummary(results) {
+  const panel = document.getElementById('diag-panel');
+  const summary = document.getElementById('diag-summary');
+  const body = document.getElementById('diag-body');
+  const toggle = document.getElementById('diag-toggle');
+  if (!panel || !summary || !body || !toggle) return;
+  const failures = results.filter(result => result.kind === 'fail').length;
+  const passes = results.filter(result => result.kind === 'ok').length;
+  panel.classList.toggle('fail', failures > 0);
+  panel.classList.toggle('ok', failures === 0 && passes > 0);
+  summary.textContent = failures
+    ? failures + ' fallo' + (failures === 1 ? '' : 's') + ' · ' + passes + ' OK'
+    : passes + ' OK';
+  if (failures) {
+    body.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+  }
+}
+
+async function runDiagnostic(results, label, task) {
+  try {
+    const result = await task();
+    if (result && result.kind) {
+      results.push({ label: label, kind: result.kind, detail: result.detail });
+    } else {
+      results.push({ label: label, kind: 'ok', detail: String(result) });
+    }
+  } catch (error) {
+    results.push({ label: label, kind: 'fail', detail: diagError(error) });
+  }
+  renderDiagnostics(results);
+}
+
+async function runDiagnostics() {
+  if (diagnosticsRunning) return;
+  const list = document.getElementById('diag-list');
+  const time = document.getElementById('diag-time');
+  const summary = document.getElementById('diag-summary');
+  const panel = document.getElementById('diag-panel');
+  if (!list || !time || !summary || !panel) return;
+
+  diagnosticsRunning = true;
+  const results = [];
+  const worker = getProxyUrl();
+  panel.classList.remove('ok', 'fail');
+  summary.textContent = 'Probando…';
+  time.textContent = 'Ejecutando pruebas…';
+  list.innerHTML = '';
+
+  try {
+    await runDiagnostic(results, 'GitHub Pages · catalog.json', async () => {
+      const response = await fetch('catalog.json?diag=' + Date.now(), { cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      return 'HTTP 200 · ' + ((data.playlists || []).length) + ' playlists';
+    });
+
+    await runDiagnostic(results, 'Spotify directo · sin token', async () => {
+      const probe = await diagFetch(DIAG_SPOTIFY_URL);
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · alcanzable';
+    });
+
+    await runDiagnostic(results, 'Spotify directo · preflight', async () => {
+      const probe = await diagFetch(DIAG_SPOTIFY_URL, {
+        headers: { Authorization: 'Bearer diagnostico' }
+      });
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · preflight permitido';
+    });
+
+    await runDiagnostic(results, 'Worker · GET sin token', async () => {
+      const probe = await diagFetch(worker + '?url=' + encodeURIComponent(DIAG_SPOTIFY_URL));
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · Worker alcanzable';
+    });
+
+    await runDiagnostic(results, 'Worker · GET con Authorization', async () => {
+      const probe = await diagFetch(worker + '?url=' + encodeURIComponent(DIAG_SPOTIFY_URL), {
+        headers: { Authorization: 'Bearer diagnostico' }
+      });
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · preflight al Worker permitido';
+    });
+
+    await runDiagnostic(results, 'Worker · POST sin preflight', async () => {
+      const probe = await diagFetch(worker + '/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ url: DIAG_SPOTIFY_URL, method: 'GET', token: 'diagnostico' })
+      });
+      if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
+        throw new Error('HTTP ' + probe.status + ' · falta desplegar el nuevo /proxy');
+      }
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · modo simple funcionando';
+    });
+
+    await runDiagnostic(results, 'Sesión Spotify · API real', async () => {
+      const token = await getValidAccessToken();
+      if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
+      const probe = await diagFetch(worker + '/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', token: token })
+      });
+      if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
+        throw new Error('HTTP ' + probe.status + ' · falta desplegar el nuevo /proxy');
+      }
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      if (probe.status === 401) throw new Error('HTTP 401 · token rechazado');
+      return 'HTTP ' + probe.status + ' · API con sesión';
+    });
+
+    await runDiagnostic(results, 'Deezer · búsqueda', async () => {
+      const probe = await diagFetch('https://api.deezer.com/search?q=diagnostico&limit=1');
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · alcanzable';
+    });
+  } finally {
+    time.textContent = 'Última prueba: ' + new Date().toLocaleTimeString();
+    updateDiagSummary(results);
+    diagnosticsRunning = false;
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('redirect-uri').textContent = REDIRECT_URI;
+  const diagToggle = document.getElementById('diag-toggle');
+  const diagBody = document.getElementById('diag-body');
+  diagToggle.addEventListener('click', () => {
+    const open = diagBody.hidden;
+    diagBody.hidden = !open;
+    diagToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.getElementById('diag-run').addEventListener('click', runDiagnostics);
   document.getElementById('logout-confirm').addEventListener('click', finishLogout);
   document.getElementById('logout-cancel').addEventListener('click', closeLogoutModal);
   document.getElementById('logout-modal').addEventListener('click', event => {
@@ -207,6 +389,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     seeking = false;
   });
   setInterval(updateProgressFromPlayer, 250);
+  runDiagnostics();
 
   try {
     const code = parseCallback();
@@ -247,6 +430,19 @@ async function showApp() {
   await loadPlaylists();
 }
 
+async function fetchViaWorkerSimple(proxy, target, token, options = {}) {
+  return fetch(proxy + '/proxy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({
+      url: target,
+      method: (options.method || 'GET').toUpperCase(),
+      token: token,
+      body: options.body == null ? null : options.body
+    })
+  });
+}
+
 async function api(path, options = {}) {
   const token = await getValidAccessToken();
   if (!token) throw new Error('Sesión caducada: vuelve a entrar con Spotify.');
@@ -265,9 +461,14 @@ async function api(path, options = {}) {
     if (!response || response.status === 204) return true;
     return (response.headers.get('content-type') || '').toLowerCase().includes('application/json');
   };
+  const canUseProxyResponse = response => {
+    if (!response) return false;
+    return response.status === 204 || isJsonResponse(response);
+  };
 
   let response = null;
   let directError = null;
+  let proxyError = null;
   try {
     response = await fetch(url, init);
   } catch (error) {
@@ -278,20 +479,30 @@ async function api(path, options = {}) {
   if (proxy && (!response || !response.ok || !isJsonResponse(response))) {
     const direct = response;
     try {
-      const proxyResponse = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
-      if (proxyResponse.status === 204 || (proxyResponse.ok && isJsonResponse(proxyResponse)) || !direct) {
-        response = proxyResponse;
+      const simple = await fetchViaWorkerSimple(proxy, url, token, options);
+      if (canUseProxyResponse(simple) || (!direct && simple.ok)) {
+        response = simple;
+      } else if (!direct || simple.status === 404 || simple.status === 405) {
+        const legacy = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
+        if (canUseProxyResponse(legacy) || (!direct && legacy.ok)) response = legacy;
       }
-    } catch (proxyError) {
+    } catch (error) {
+      proxyError = error;
       if (!direct) {
-        throw new Error('Firewall y proxy bloqueados: ' + proxyError.message);
+        try {
+          const legacy = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
+          if (canUseProxyResponse(legacy) || legacy.ok) response = legacy;
+        } catch (legacyError) {
+          proxyError = legacyError;
+        }
       }
     }
   }
 
   if (!response) {
-    const reason = directError ? directError.name + ': ' + directError.message : 'sin respuesta';
-    throw new Error('No se pudo conectar con api.spotify.com (' + reason + ').');
+    const reason = directError ? diagError(directError) : 'sin respuesta';
+    const proxyDetail = proxyError ? ' | Worker: ' + diagError(proxyError) : '';
+    throw new Error('No se pudo conectar con api.spotify.com (' + reason + proxyDetail + ').');
   }
   if (response.status === 204) return null;
 

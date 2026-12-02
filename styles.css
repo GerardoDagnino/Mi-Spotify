@@ -58,6 +58,121 @@ header h1 {
   font-size: 14px;
 }
 
+.diag-panel {
+  max-width: 1360px;
+  margin: 14px auto 0;
+  padding: 0 32px;
+}
+
+.diag-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.diag-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  transform: none;
+}
+
+.diag-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8f8f8f;
+  flex: 0 0 auto;
+}
+
+.diag-panel.ok .diag-dot {
+  background: #1ed760;
+  box-shadow: 0 0 10px rgba(30, 215, 96, 0.7);
+}
+
+.diag-panel.fail .diag-dot {
+  background: #ff5c5c;
+  box-shadow: 0 0 10px rgba(255, 92, 92, 0.7);
+}
+
+.diag-summary {
+  margin-left: auto;
+  color: #9f9f9f;
+  font-weight: 500;
+}
+
+.diag-body {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: rgba(8, 8, 8, 0.92);
+}
+
+.diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  color: #8f8f8f;
+  font-size: 12px;
+}
+
+.diag-run {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.diag-item {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  gap: 8px;
+  align-items: start;
+  font-size: 12px;
+}
+
+.diag-status {
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #8f8f8f;
+}
+
+.diag-item.ok .diag-status {
+  background: #1ed760;
+}
+
+.diag-item.fail .diag-status {
+  background: #ff5c5c;
+}
+
+.diag-label {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.diag-detail {
+  color: #9f9f9f;
+  word-break: break-word;
+}
+
 main {
   max-width: 1360px;
   margin: 0 auto;
@@ -929,4 +1044,16 @@ body.light .embed-card {
   gap: 12px;
   margin-top: 24px;
   flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .diag-panel {
+    margin-top: 10px;
+    padding: 0 16px;
+  }
+
+  .diag-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }

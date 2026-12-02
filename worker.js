@@ -9,12 +9,31 @@ addEventListener('fetch', event => {
   event.respondWith(handle(event.request));
 });
 
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json' }
+  });
+}
+
+function relay(response) {
+  const out = new Headers(CORS);
+  const contentType = response.headers.get('Content-Type');
+  if (contentType) out.set('Content-Type', contentType);
+  return new Response(response.body, { status: response.status, headers: out });
+}
+
 async function handle(request) {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS });
   }
 
   const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  if (request.method === 'POST' && (path === '/proxy' || path.endsWith('/proxy'))) {
+    return handleSimplePost(request);
+  }
+
   const target = url.searchParams.get('url');
   if (!target || !target.startsWith('https://api.spotify.com/')) {
     return new Response('Invalid target', { status: 400, headers: CORS });
@@ -26,15 +45,59 @@ async function handle(request) {
   if (auth) headers.set('Authorization', auth);
   if (contentType) headers.set('Content-Type', contentType);
 
-  const response = await fetch(target, {
-    method: request.method,
-    headers,
-    body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body
-  });
+  let response;
+  try {
+    response = await fetch(target, {
+      method: request.method,
+      headers,
+      body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body
+    });
+  } catch (error) {
+    return json({ error: { message: 'Worker no pudo conectar con Spotify: ' + error.message } }, 502);
+  }
 
-  const out = new Headers(CORS);
-  const responseContentType = response.headers.get('Content-Type');
-  if (responseContentType) out.set('Content-Type', responseContentType);
+  return relay(response);
+}
 
-  return new Response(response.body, { status: response.status, headers: out });
+async function handleSimplePost(request) {
+  let payload;
+  try {
+    payload = JSON.parse(await request.text());
+  } catch (error) {
+    return json({ error: { message: 'JSON inválido en el proxy.' } }, 400);
+  }
+
+  const target = String(payload.url || '');
+  if (!target.startsWith('https://api.spotify.com/')) {
+    return json({ error: { message: 'Destino inválido.' } }, 400);
+  }
+
+  const method = String(payload.method || 'GET').toUpperCase();
+  if (!['GET', 'HEAD', 'POST', 'PUT', 'DELETE'].includes(method)) {
+    return json({ error: { message: 'Método inválido.' } }, 400);
+  }
+
+  const token = String(payload.token || '');
+  if (!token) {
+    return json({ error: { message: 'Falta el token de Spotify.' } }, 401);
+  }
+
+  const headers = new Headers({ Authorization: 'Bearer ' + token });
+  const body = payload.body == null
+    ? undefined
+    : (typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body));
+  if (body !== undefined) headers.set('Content-Type', 'application/json');
+
+  let response;
+  try {
+    response = await fetch(target, {
+      method,
+      headers,
+      body: ['GET', 'HEAD'].includes(method) ? undefined : body
+    });
+  } catch (error) {
+    return json({ error: { message: 'Worker no pudo conectar con Spotify: ' + error.message } }, 502);
+  }
+
+  return relay(response);
 }
