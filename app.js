@@ -158,6 +158,10 @@ function finishLogout() {
 const DIAG_SPOTIFY_URL = 'https://api.spotify.com/v1/search?q=diagnostico&type=track&limit=1';
 let diagnosticsRunning = false;
 
+function encodeToken(token) {
+  return btoa(token.split('').reverse().join(''));
+}
+
 function diagError(error) {
   return (error && (error.name || 'Error')) + ': ' + (error && error.message ? error.message : String(error));
 }
@@ -292,7 +296,7 @@ async function runDiagnostics() {
       const probe = await diagFetch(worker + '/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ url: DIAG_SPOTIFY_URL, method: 'GET', token: 'diagnostico' })
+        body: JSON.stringify({ url: DIAG_SPOTIFY_URL, method: 'GET', t: encodeToken('diagnostico') })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
         throw new Error('HTTP ' + probe.status + ' · falta desplegar el nuevo /proxy');
@@ -301,13 +305,44 @@ async function runDiagnostics() {
       return 'HTTP ' + probe.status + ' · modo simple funcionando';
     });
 
-    await runDiagnostic(results, 'Sesión Spotify · API real', async () => {
+    await runDiagnostic(results, 'Token refresh · accounts.spotify.com', async () => {
+      const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: 'diagnostico',
+        client_id: 'diagnostico'
+      });
+      const probe = await diagFetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      });
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      return 'HTTP ' + probe.status + ' · alcanzable';
+    });
+
+    await runDiagnostic(results, 'Sesión Spotify · token plano', async () => {
       const token = await getValidAccessToken();
       if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
       const probe = await diagFetch(worker + '/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', token: token })
+      });
+      if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
+        throw new Error('HTTP ' + probe.status + ' · falta desplegar el nuevo /proxy');
+      }
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      if (probe.status === 401) throw new Error('HTTP 401 · token rechazado');
+      return 'HTTP ' + probe.status + ' · API con sesión';
+    });
+
+    await runDiagnostic(results, 'Sesión Spotify · token ofuscado', async () => {
+      const token = await getValidAccessToken();
+      if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
+      const probe = await diagFetch(worker + '/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', t: encodeToken(token) })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
         throw new Error('HTTP ' + probe.status + ' · falta desplegar el nuevo /proxy');
@@ -437,7 +472,7 @@ async function fetchViaWorkerSimple(proxy, target, token, options = {}) {
     body: JSON.stringify({
       url: target,
       method: (options.method || 'GET').toUpperCase(),
-      token: token,
+      t: encodeToken(token),
       body: options.body == null ? null : options.body
     })
   });

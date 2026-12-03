@@ -23,6 +23,14 @@ function relay(response) {
   return new Response(response.body, { status: response.status, headers: out });
 }
 
+function decodeToken(value) {
+  try {
+    return atob(String(value)).split('').reverse().join('');
+  } catch (error) {
+    return String(value || '');
+  }
+}
+
 async function handle(request) {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS });
@@ -77,7 +85,7 @@ async function handleSimplePost(request) {
     return json({ error: { message: 'Método inválido.' } }, 400);
   }
 
-  const token = String(payload.token || '');
+  const token = payload.t ? decodeToken(payload.t) : String(payload.token || '');
   if (!token) {
     return json({ error: { message: 'Falta el token de Spotify.' } }, 401);
   }
