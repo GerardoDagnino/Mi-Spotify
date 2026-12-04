@@ -162,6 +162,16 @@ function encodeToken(token) {
   return btoa(token.split('').reverse().join(''));
 }
 
+function randomBase64(size) {
+  const bytes = new Uint8Array(Math.ceil(size * 3 / 4));
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  bytes.forEach(byte => {
+    binary += String.fromCharCode(byte);
+  });
+  return btoa(binary).slice(0, size);
+}
+
 function diagError(error) {
   return (error && (error.name || 'Error')) + ': ' + (error && error.message ? error.message : String(error));
 }
@@ -303,6 +313,57 @@ async function runDiagnostics() {
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       return 'HTTP ' + probe.status + ' · modo simple funcionando';
+    });
+
+    await runDiagnostic(results, 'Echo · token real', async () => {
+      const token = await getValidAccessToken();
+      if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
+      const probe = await diagFetch(worker + '/echo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ t: encodeToken(token) })
+      });
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      const data = JSON.parse(probe.text);
+      if (!data.ok) throw new Error('El Worker no confirmó el eco.');
+      return 'HTTP ' + probe.status + ' · ' + data.length + ' caracteres';
+    });
+
+    await runDiagnostic(results, 'Echo · alta entropía', async () => {
+      const probe = await diagFetch(worker + '/echo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ data: randomBase64(240) })
+      });
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      const data = JSON.parse(probe.text);
+      if (!data.ok) throw new Error('El Worker no confirmó el eco.');
+      return 'HTTP ' + probe.status + ' · ' + data.length + ' caracteres aleatorios';
+    });
+
+    await runDiagnostic(results, 'Echo · token en 3 partes', async () => {
+      const token = await getValidAccessToken();
+      if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
+      const encoded = encodeToken(token);
+      const size = Math.ceil(encoded.length / 3);
+      const parts = [
+        encoded.slice(0, size),
+        encoded.slice(size, size * 2),
+        encoded.slice(size * 2)
+      ];
+      for (let index = 0; index < parts.length; index += 1) {
+        const probe = await diagFetch(worker + '/echo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ data: parts[index] })
+        });
+        if (!/json/i.test(probe.type)) {
+          throw new Error('Parte ' + (index + 1) + ': respuesta no JSON (HTTP ' + probe.status + ')');
+        }
+        const data = JSON.parse(probe.text);
+        if (!data.ok) throw new Error('Parte ' + (index + 1) + ': el Worker no confirmó el eco.');
+      }
+      return '3/3 partes · el token troceado pasa';
     });
 
     await runDiagnostic(results, 'Token refresh · accounts.spotify.com', async () => {

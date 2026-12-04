@@ -38,6 +38,9 @@ async function handle(request) {
 
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
+  if (request.method === 'POST' && (path === '/echo' || path.endsWith('/echo'))) {
+    return handleEcho(request);
+  }
   if (request.method === 'POST' && (path === '/proxy' || path.endsWith('/proxy'))) {
     return handleSimplePost(request);
   }
@@ -65,6 +68,18 @@ async function handle(request) {
   }
 
   return relay(response);
+}
+
+async function handleEcho(request) {
+  let payload;
+  try {
+    payload = JSON.parse(await request.text());
+  } catch (error) {
+    return json({ error: { message: 'JSON inválido en el eco.' } }, 400);
+  }
+
+  const data = payload.t ? decodeToken(payload.t) : String(payload.data || '');
+  return json({ ok: true, length: data.length });
 }
 
 async function handleSimplePost(request) {
