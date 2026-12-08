@@ -413,6 +413,24 @@ async function runDiagnostics() {
       return 'HTTP ' + probe.status + ' · API con sesión';
     });
 
+    await runDiagnostic(results, 'Sesión Spotify · respuesta codificada', async () => {
+      const token = await getValidAccessToken();
+      if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
+      const probe = await diagFetch(worker + '/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({
+          url: 'https://api.spotify.com/v1/me',
+          method: 'GET',
+          t: encodeToken(token),
+          encode: true
+        })
+      });
+      if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
+      if (probe.status !== 200) throw new Error('HTTP ' + probe.status + ' · el Worker no codificó la respuesta');
+      return 'HTTP 200 · respuesta de Spotify codificada';
+    });
+
     await runDiagnostic(results, 'Deezer · búsqueda', async () => {
       const probe = await diagFetch('https://api.deezer.com/search?q=diagnostico&limit=1');
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
@@ -526,17 +544,34 @@ async function showApp() {
   await loadPlaylists();
 }
 
+function decodeProxyEnvelope(wrapper) {
+  const binary = atob(wrapper.body || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new Response(bytes, {
+    status: Number(wrapper.status) || 200,
+    headers: { 'Content-Type': wrapper.type || 'application/json' }
+  });
+}
+
 async function fetchViaWorkerSimple(proxy, target, token, options = {}) {
-  return fetch(proxy + '/proxy', {
+  const response = await fetch(proxy + '/proxy', {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
     body: JSON.stringify({
       url: target,
       method: (options.method || 'GET').toUpperCase(),
       t: encodeToken(token),
-      body: options.body == null ? null : options.body
+      body: options.body == null ? null : options.body,
+      encode: true
     })
   });
+  if (response.headers.get('x-proxy-encoded') === '1') {
+    return decodeProxyEnvelope(await response.json());
+  }
+  return response;
 }
 
 async function api(path, options = {}) {

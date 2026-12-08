@@ -2,6 +2,7 @@ const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS',
+  'Access-Control-Expose-Headers': 'X-Proxy-Encoded',
   'Access-Control-Max-Age': '86400'
 };
 
@@ -9,11 +10,21 @@ addEventListener('fetch', event => {
   event.respondWith(handle(event.request));
 });
 
-function json(data, status = 200) {
+function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...CORS, 'Content-Type': 'application/json' }
+    headers: { ...CORS, 'Content-Type': 'application/json', ...extra }
   });
+}
+
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
 }
 
 function relay(response) {
@@ -120,6 +131,19 @@ async function handleSimplePost(request) {
     });
   } catch (error) {
     return json({ error: { message: 'Worker no pudo conectar con Spotify: ' + error.message } }, 502);
+  }
+
+  if (payload.encode) {
+    const buffer = await response.arrayBuffer();
+    return json(
+      {
+        status: response.status,
+        type: response.headers.get('Content-Type') || 'application/json',
+        body: toBase64(buffer)
+      },
+      200,
+      { 'X-Proxy-Encoded': '1' }
+    );
   }
 
   return relay(response);
