@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body>
   <header>
@@ -102,17 +102,31 @@
 
   <div id="logout-modal" class="logout-modal" hidden>
     <div class="logout-card" role="dialog" aria-modal="true" aria-labelledby="logout-modal-title">
-      <h2 id="logout-modal-title">¿Cerrar sesión?</h2>
-      <p>¿Estás seguro de que quieres salir de tu cuenta?</p>
+      <h2 id="logout-modal-title">��Cerrar sesi��n?</h2>
+      <p>��Estǭs seguro de que quieres salir de tu cuenta?</p>
       <div class="logout-actions">
-        <button id="logout-confirm" class="primary">Sí, salir</button>
+        <button id="logout-confirm" class="primary">S��, salir</button>
         <button id="logout-cancel" class="ghost">No, quedarme</button>
       </div>
     </div>
   </div>
 
-  <script src="auth.js?v=12"></script>
-  <script src="app.js?v=40"></script>
+  <div id="add-modal" class="logout-modal" hidden>
+    <div class="logout-card add-card" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+      <h2 id="add-modal-title">Añadir a playlist</h2>
+      <p id="add-track-name" class="add-track-name"></p>
+      <div id="add-playlist-list" class="add-playlist-list"></div>
+      <p id="add-error" class="error"></p>
+      <div class="logout-actions">
+        <button id="add-cancel" class="ghost">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="auth.js?v=13"></script>
+  <script src="app.js?v=41"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>

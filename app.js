@@ -15,6 +15,15 @@ let pipNodes = null;
 let pipSeeking = false;
 let playerHasState = false;
 let currentVolume = 0.8;
+let currentPlaylist = null;
+let currentPlaylistTrackIds = new Set();
+let userPlaylists = [];
+let addModalTrack = null;
+let lastApiDebug = null;
+let directApiBlocked = false;
+try {
+  directApiBlocked = sessionStorage.getItem('spotify_direct_blocked') === '1';
+} catch (error) {}
 const OWNER_EMAIL = 'gerardoangecala@gmail.com';
 const OWNER_KEY = 'mi_spotify_owner';
 const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
@@ -69,6 +78,96 @@ function showOfflineNotice(container, message) {
   notice.className = 'offline-notice';
   notice.textContent = 'Modo sin conexión con la API: ' + message + '. Mostrando datos guardados en este navegador.';
   container.prepend(notice);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function fetchWithTimeout(url, init = {}, timeout = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+function retryDelay(attempt) {
+  return Math.min(600 * Math.pow(2, attempt), 4000) + Math.floor(Math.random() * 350);
+}
+
+function retryAfterMs(response) {
+  if (!response) return 0;
+  const value = response.headers.get('retry-after');
+  if (!value) return 0;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return 0;
+  return Math.min(Math.max(seconds * 1000, 0), 5000);
+}
+
+function isTransientStatus(status) {
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+function setDirectApiBlocked(blocked) {
+  directApiBlocked = blocked;
+  try {
+    if (blocked) sessionStorage.setItem('spotify_direct_blocked', '1');
+    else sessionStorage.removeItem('spotify_direct_blocked');
+  } catch (error) {}
+}
+
+function showToast(message, isError = false) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.toggle('error', isError);
+  toast.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => {
+    toast.hidden = true;
+  }, 3600);
+}
+
+function showRetryNotice(container, message, onRetry) {
+  const notice = document.createElement('div');
+  notice.className = 'offline-notice';
+  const text = document.createElement('span');
+  text.textContent = message;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'retry-btn';
+  button.textContent = 'Reintentar';
+  button.addEventListener('click', onRetry);
+  notice.append(text, button);
+  container.prepend(notice);
+}
+
+function mergeTrackRows(primary, secondary) {
+  const rows = new Map();
+  [...primary, ...secondary].forEach(row => {
+    const track = asTrack(row.item) || asTrack(row.track);
+    const key = track && (track.uri || track.id);
+    if (key && !rows.has(key)) rows.set(key, row);
+  });
+  return Array.from(rows.values());
+}
+
+function mergePlaylistItems(primary, secondary) {
+  const rows = new Map();
+  [...primary, ...secondary].forEach(playlist => {
+    if (playlist && playlist.id && !rows.has(playlist.id)) rows.set(playlist.id, playlist);
+  });
+  return Array.from(rows.values());
+}
+
+function trackUriOf(track) {
+  return track && typeof track.uri === 'string' ? track.uri : '';
+}
+
+function updateTrackMembershipIndicators() {
+  document.querySelectorAll('[data-track-uri]').forEach(row => {
+    const badge = row.querySelector('.track-membership');
+    if (badge) badge.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
+  });
 }
 
 async function getLocalCatalog() {
@@ -152,6 +251,87 @@ function finishLogout() {
     }, 2500);
   } else {
     location.replace(location.pathname);
+  }
+}
+
+function closeAddModal() {
+  const modal = document.getElementById('add-modal');
+  if (modal) modal.hidden = true;
+  addModalTrack = null;
+}
+
+function openAddModal(track) {
+  if (!trackUriOf(track).startsWith('spotify:track:')) return;
+  addModalTrack = track;
+  const modal = document.getElementById('add-modal');
+  const list = document.getElementById('add-playlist-list');
+  const error = document.getElementById('add-error');
+  if (!modal || !list) return;
+  document.getElementById('add-track-name').textContent = track.name || 'Canción';
+  if (error) error.textContent = '';
+  list.innerHTML = '';
+
+  const playlists = [...userPlaylists]
+    .filter(playlist => playlist && playlist.id)
+    .sort((a, b) => {
+      if (currentPlaylist && a.id === currentPlaylist.id) return -1;
+      if (currentPlaylist && b.id === currentPlaylist.id) return 1;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+  if (!playlists.length) {
+    const empty = document.createElement('p');
+    empty.className = 'add-empty';
+    empty.textContent = 'No hay playlists disponibles para añadir.';
+    list.appendChild(empty);
+  }
+
+  playlists.forEach(playlist => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'add-playlist-option';
+    button.textContent = playlist.name || playlist.id;
+    if (currentPlaylist && currentPlaylist.id === playlist.id) {
+      const hint = document.createElement('span');
+      hint.textContent = 'Actual';
+      button.appendChild(hint);
+    }
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await addTrackToPlaylist(playlist, track);
+        closeAddModal();
+        showToast('Añadida a ' + (playlist.name || 'la playlist'));
+      } catch (addError) {
+        button.disabled = false;
+        if (error) error.textContent = addError.message;
+      }
+    });
+    list.appendChild(button);
+  });
+
+  modal.hidden = false;
+  const first = list.querySelector('button');
+  if (first) first.focus();
+}
+
+async function addTrackToPlaylist(playlist, track) {
+  const uri = trackUriOf(track);
+  if (!uri.startsWith('spotify:track:')) throw new Error('Ese resultado no es una canción.');
+  try {
+    await api('/v1/playlists/' + encodeURIComponent(playlist.id) + '/items', {
+      method: 'POST',
+      body: JSON.stringify({ uris: [uri] })
+    });
+  } catch (error) {
+    if (/403|forbidden|scope|permiso/i.test(error.message || '')) {
+      throw new Error('Tu sesión no tiene permiso para modificar playlists. Cierra sesión y vuelve a entrar para aceptar el permiso.');
+    }
+    throw error;
+  }
+  if (currentPlaylist && currentPlaylist.id === playlist.id) {
+    currentPlaylistTrackIds.add(uri);
+    updateTrackMembershipIndicators();
   }
 }
 
@@ -431,6 +611,19 @@ async function runDiagnostics() {
       return 'HTTP 200 · respuesta de Spotify codificada';
     });
 
+    await runDiagnostic(results, 'Última petición · API', async () => {
+      if (!lastApiDebug) return { kind: 'info', detail: 'Todavía no se hizo una petición de la app.' };
+      const parts = [
+        lastApiDebug.path,
+        'intentos ' + lastApiDebug.attempts,
+        'directo: ' + (lastApiDebug.direct || 'sin dato'),
+        'Worker: ' + (lastApiDebug.worker || 'sin dato'),
+        'resultado: ' + (lastApiDebug.status || lastApiDebug.error || 'sin dato'),
+        lastApiDebug.ms + ' ms'
+      ];
+      return parts.join(' · ');
+    });
+
     await runDiagnostic(results, 'Deezer · búsqueda', async () => {
       const probe = await diagFetch('https://api.deezer.com/search?q=diagnostico&limit=1');
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
@@ -458,9 +651,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('logout-modal').addEventListener('click', event => {
     if (event.target.id === 'logout-modal') closeLogoutModal();
   });
+  document.getElementById('add-cancel').addEventListener('click', closeAddModal);
+  document.getElementById('add-modal').addEventListener('click', event => {
+    if (event.target.id === 'add-modal') closeAddModal();
+  });
   document.addEventListener('keydown', event => {
-    const modal = document.getElementById('logout-modal');
-    if (event.key === 'Escape' && !modal.hidden) closeLogoutModal();
+    if (event.key !== 'Escape') return;
+    const logoutModal = document.getElementById('logout-modal');
+    const addModal = document.getElementById('add-modal');
+    if (!logoutModal.hidden) closeLogoutModal();
+    else if (!addModal.hidden) closeAddModal();
   });
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
@@ -550,14 +750,16 @@ function decodeProxyEnvelope(wrapper) {
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);
   }
+  const headers = { 'Content-Type': wrapper.type || 'application/json' };
+  if (wrapper.retryAfter) headers['Retry-After'] = String(wrapper.retryAfter);
   return new Response(bytes, {
     status: Number(wrapper.status) || 200,
-    headers: { 'Content-Type': wrapper.type || 'application/json' }
+    headers
   });
 }
 
 async function fetchViaWorkerSimple(proxy, target, token, options = {}) {
-  const response = await fetch(proxy + '/proxy', {
+  const response = await fetchWithTimeout(proxy + '/proxy', {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
     body: JSON.stringify({
@@ -567,76 +769,29 @@ async function fetchViaWorkerSimple(proxy, target, token, options = {}) {
       body: options.body == null ? null : options.body,
       encode: true
     })
-  });
+  }, 15000);
+
   if (response.headers.get('x-proxy-encoded') === '1') {
     return decodeProxyEnvelope(await response.json());
   }
+
+  const copy = response.clone();
+  try {
+    const wrapper = await copy.json();
+    if (wrapper && Number.isInteger(wrapper.status) && typeof wrapper.body === 'string' && wrapper.type) {
+      return decodeProxyEnvelope(wrapper);
+    }
+  } catch (error) {}
   return response;
 }
 
-async function api(path, options = {}) {
-  const token = await getValidAccessToken();
-  if (!token) throw new Error('Sesión caducada: vuelve a entrar con Spotify.');
-  const url = path === '/v1' || path.startsWith('/v1/')
-    ? 'https://api.spotify.com' + path
-    : 'https://api.spotify.com/v1' + path;
-  const init = {
-    ...options,
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {})
-    }
-  };
-  const isJsonResponse = response => {
-    if (!response || response.status === 204) return true;
-    return (response.headers.get('content-type') || '').toLowerCase().includes('application/json');
-  };
-  const canUseProxyResponse = response => {
-    if (!response) return false;
-    return response.status === 204 || isJsonResponse(response);
-  };
+function isJsonResponse(response) {
+  if (!response || response.status === 204) return true;
+  return (response.headers.get('content-type') || '').toLowerCase().includes('application/json');
+}
 
-  let response = null;
-  let directError = null;
-  let proxyError = null;
-  try {
-    response = await fetch(url, init);
-  } catch (error) {
-    directError = error;
-  }
-
-  const proxy = getProxyUrl();
-  if (proxy && (!response || !response.ok || !isJsonResponse(response))) {
-    const direct = response;
-    try {
-      const simple = await fetchViaWorkerSimple(proxy, url, token, options);
-      if (canUseProxyResponse(simple) || (!direct && simple.ok)) {
-        response = simple;
-      } else if (!direct || simple.status === 404 || simple.status === 405) {
-        const legacy = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
-        if (canUseProxyResponse(legacy) || (!direct && legacy.ok)) response = legacy;
-      }
-    } catch (error) {
-      proxyError = error;
-      if (!direct) {
-        try {
-          const legacy = await fetch(proxy + '?url=' + encodeURIComponent(url), init);
-          if (canUseProxyResponse(legacy) || legacy.ok) response = legacy;
-        } catch (legacyError) {
-          proxyError = legacyError;
-        }
-      }
-    }
-  }
-
-  if (!response) {
-    const reason = directError ? diagError(directError) : 'sin respuesta';
-    const proxyDetail = proxyError ? ' | Worker: ' + diagError(proxyError) : '';
-    throw new Error('No se pudo conectar con api.spotify.com (' + reason + proxyDetail + ').');
-  }
+async function parseApiResponse(response, path) {
   if (response.status === 204) return null;
-
   const text = await response.text();
   if (!response.ok) {
     let detail = response.status + ' ' + response.statusText;
@@ -657,25 +812,149 @@ async function api(path, options = {}) {
   }
 }
 
+async function api(path, options = {}) {
+  const token = await getValidAccessToken();
+  if (!token) throw new Error('Sesión caducada: vuelve a entrar con Spotify.');
+  const url = path === '/v1' || path.startsWith('/v1/')
+    ? 'https://api.spotify.com' + path
+    : 'https://api.spotify.com/v1' + path;
+  const directInit = {
+    ...options,
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {})
+    }
+  };
+  const proxy = getProxyUrl();
+  const started = Date.now();
+  const debug = {
+    path: path,
+    attempts: 0,
+    direct: directApiBlocked ? 'omitido' : '',
+    worker: '',
+    status: '',
+    error: '',
+    ms: 0
+  };
+  let lastResponse = null;
+  let lastError = null;
+  let legacyTried = false;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    debug.attempts = attempt + 1;
+
+    if (!directApiBlocked) {
+      try {
+        const response = await fetchWithTimeout(url, directInit, 8000);
+        lastResponse = response;
+        debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
+        if (response.ok && isJsonResponse(response)) {
+          debug.status = 'HTTP ' + response.status;
+          debug.ms = Date.now() - started;
+          lastApiDebug = debug;
+          return parseApiResponse(response, path);
+        }
+        if (!isJsonResponse(response)) setDirectApiBlocked(true);
+      } catch (error) {
+        lastError = error;
+        debug.direct = diagError(error);
+        setDirectApiBlocked(true);
+      }
+    }
+
+    if (proxy) {
+      try {
+        const response = await fetchViaWorkerSimple(proxy, url, token, options);
+        lastResponse = response;
+        debug.worker = 'HTTP ' + response.status;
+        if (response.ok || response.status === 204) {
+          debug.status = 'HTTP ' + response.status;
+          debug.ms = Date.now() - started;
+          lastApiDebug = debug;
+          return parseApiResponse(response, path);
+        }
+        if (!isTransientStatus(response.status)) {
+          debug.status = 'HTTP ' + response.status;
+          debug.ms = Date.now() - started;
+          lastApiDebug = debug;
+          return parseApiResponse(response, path);
+        }
+      } catch (error) {
+        lastError = error;
+        debug.worker = diagError(error);
+      }
+
+      if (!legacyTried && lastResponse && (lastResponse.status === 404 || lastResponse.status === 405)) {
+        legacyTried = true;
+        try {
+          const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
+          if (legacy.ok || isJsonResponse(legacy)) {
+            debug.worker = 'legado HTTP ' + legacy.status;
+            debug.ms = Date.now() - started;
+            lastApiDebug = debug;
+            return parseApiResponse(legacy, path);
+          }
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+
+    if (attempt < 2) {
+      await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
+    }
+  }
+
+  debug.ms = Date.now() - started;
+  if (lastResponse) {
+    debug.status = 'HTTP ' + lastResponse.status;
+    debug.error = lastError ? diagError(lastError) : '';
+    lastApiDebug = debug;
+    return parseApiResponse(lastResponse, path);
+  }
+  debug.error = lastError ? diagError(lastError) : 'sin respuesta';
+  lastApiDebug = debug;
+  throw new Error('No se pudo conectar con api.spotify.com (' + debug.error + ').');
+}
+
 async function loadPlaylists() {
   const container = document.getElementById('playlists');
   container.innerHTML = '';
-  let items;
+  let items = [];
+  let loadMessage = '';
+  let partial = false;
   try {
     items = await loadAllPlaylists();
     cacheSet('spotify_playlists', items);
   } catch (error) {
-    items = isOwnerBrowser() ? cacheGet('spotify_playlists', []) : [];
-    if (!items.length) {
-      const catalog = await getLocalCatalog();
-      items = catalog.playlists || [];
+    const cached = cacheGet('spotify_playlists', []);
+    if (error.rows && error.rows.length) {
+      items = mergePlaylistItems(cached, error.rows);
+      partial = true;
+      loadMessage = 'Carga incompleta de playlists. Se puede reintentar.';
+      cacheSet('spotify_playlists', items);
+    } else {
+      items = isOwnerBrowser() ? cached : [];
+      if (!items.length) {
+        const catalog = await getLocalCatalog();
+        items = catalog.playlists || [];
+      }
+      loadMessage = error.message;
     }
-    if (isOwnerBrowser()) showOfflineNotice(container, error.message);
-    else showRestrictedNotice(container);
   }
+
+  userPlaylists = items;
   try {
     if (!items.length) {
-      container.textContent = 'No tienes playlists.';
+      if (loadMessage && isOwnerBrowser()) {
+        container.textContent = 'No se pudieron cargar las playlists.';
+        showRetryNotice(container, loadMessage, loadPlaylists);
+      } else if (loadMessage) {
+        showRestrictedNotice(container);
+      } else {
+        container.textContent = 'No tienes playlists.';
+      }
       return;
     }
     for (const item of items) {
@@ -689,6 +968,13 @@ async function loadPlaylists() {
       });
       container.appendChild(button);
     }
+    if (partial && loadMessage) {
+      showRetryNotice(container, loadMessage, loadPlaylists);
+    } else if (loadMessage && isOwnerBrowser()) {
+      showRetryNotice(container, 'No se pudo actualizar: ' + loadMessage + '. Mostrando la copia guardada.', loadPlaylists);
+    } else if (loadMessage && !items.length) {
+      showRestrictedNotice(container);
+    }
   } catch (error) {
     container.textContent = 'Error: ' + error.message;
   }
@@ -698,7 +984,16 @@ async function loadAllPlaylists() {
   const all = [];
   let offset = 0;
   while (true) {
-    const data = await api('/v1/me/playlists?limit=50&offset=' + offset);
+    let data;
+    try {
+      data = await api('/v1/me/playlists?limit=50&offset=' + offset);
+    } catch (error) {
+      if (all.length) {
+        error.rows = all;
+        error.partial = true;
+      }
+      throw error;
+    }
     const rows = data.items || [];
     all.push(...rows);
     if (!data.next || rows.length < 50) break;
@@ -711,30 +1006,81 @@ async function loadAllPlaylistItems(playlistId, container) {
   const all = [];
   const fields = 'items(item(id,name,artists(name),uri,album(name,images),duration_ms)),total,next';
   let offset = 0;
+  let limit = 50;
+  let total = 0;
   while (true) {
-    const data = await api('/v1/playlists/' + encodeURIComponent(playlistId) + '/items?limit=50&offset=' + offset + '&fields=' + encodeURIComponent(fields));
+    let data;
+    try {
+      data = await api('/v1/playlists/' + encodeURIComponent(playlistId) + '/items?limit=' + limit + '&offset=' + offset + '&fields=' + encodeURIComponent(fields));
+    } catch (error) {
+      if (limit > 10) {
+        limit = 10;
+        continue;
+      }
+      const partialError = new Error(error.message);
+      partialError.rows = all;
+      partialError.total = total;
+      partialError.partial = true;
+      throw partialError;
+    }
     const rows = data.items || [];
+    total = data.total || total || all.length;
     all.push(...rows);
-    const total = data.total || all.length;
     container.textContent = 'Cargando canciones… ' + all.length + '/' + total;
-    if (!data.next || rows.length < 50) break;
+    if (!data.next || rows.length < limit) break;
     offset += rows.length;
   }
   return all;
 }
 
+function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
+  const tracks = rows.map(row => asTrack(row.item) || asTrack(row.track)).filter(Boolean);
+  currentPlaylistTrackIds = new Set(tracks.map(trackUriOf).filter(Boolean));
+  container.innerHTML = '';
+  if (retryMessage) {
+    showRetryNotice(container, retryMessage, () => loadTracks(playlist));
+  }
+  if (!tracks.length) {
+    container.appendChild(document.createTextNode('No hay canciones disponibles para esta playlist.'));
+    return;
+  }
+  tracks.forEach((track, index) => {
+    container.appendChild(createTrackRow(track, index + 1, () => playContext(currentContext, track.uri)));
+  });
+}
+
 async function loadTracks(playlist) {
+  currentPlaylist = playlist;
   currentContext = playlist.uri;
   document.getElementById('playlist-title').textContent = playlist.name;
   const container = document.getElementById('tracks');
-  container.innerHTML = '';
-  let rows;
+  const cached = cacheGet('spotify_tracks_' + playlist.id, []);
+  if (cached.length) {
+    renderPlaylistTracks(cached, container, playlist, 'Mostrando copia guardada mientras se actualiza.');
+  } else {
+    container.textContent = 'Cargando canciones…';
+  }
+
   try {
-    rows = await loadAllPlaylistItems(playlist.id, container);
+    const rows = await loadAllPlaylistItems(playlist.id, container);
     cacheSet('spotify_tracks_' + playlist.id, rows);
+    renderPlaylistTracks(rows, container, playlist);
   } catch (error) {
-    rows = isOwnerBrowser() ? cacheGet('spotify_tracks_' + playlist.id, []) : [];
-    if (!rows.length) {
+    const partialRows = error.rows || [];
+    const merged = mergeTrackRows(cached, partialRows);
+    if (merged.length) {
+      cacheSet('spotify_tracks_' + playlist.id, merged);
+      renderPlaylistTracks(
+        merged,
+        container,
+        playlist,
+        'Carga incompleta: ' + merged.length + ' de ' + (error.total || '?') + ' canciones. Se puede reintentar.'
+      );
+      return;
+    }
+
+    let rows = [];
+    if (isOwnerBrowser()) {
       const catalog = await getLocalCatalog();
       const saved = (catalog.playlists || []).find(item => item.id === playlist.id);
       if (saved && saved.restricted) {
@@ -747,17 +1093,72 @@ async function loadTracks(playlist) {
       container.textContent = 'Spotify solo permite ver el contenido de playlists que creaste o donde eres colaborador.';
       return;
     }
-    if (isOwnerBrowser()) showOfflineNotice(container, error.message);
-    else showRestrictedNotice(container);
+    if (!rows.length) {
+      container.innerHTML = '';
+      if (isOwnerBrowser()) {
+        showRetryNotice(container, 'No se pudieron cargar las canciones: ' + error.message, () => loadTracks(playlist));
+      } else {
+        showRestrictedNotice(container);
+      }
+      return;
+    }
+    renderPlaylistTracks(rows, container, playlist);
+    if (isOwnerBrowser()) {
+      showRetryNotice(container, 'No se pudo actualizar: ' + error.message + '. Mostrando la copia guardada.', () => loadTracks(playlist));
+    } else {
+      showRestrictedNotice(container);
+    }
   }
-  const tracks = rows.map(row => asTrack(row.item) || asTrack(row.track)).filter(Boolean);
-  if (!tracks.length) {
-    container.textContent = 'No hay canciones disponibles para esta playlist.';
+}
+
+async function loadAllAlbumItems(album, container) {
+  const all = [];
+  let offset = 0;
+  let total = 0;
+  while (true) {
+    const data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=50&offset=' + offset);
+    const rows = data.items || [];
+    total = data.total || total || all.length;
+    all.push(...rows);
+    container.textContent = 'Cargando álbum… ' + all.length + '/' + total;
+    if (!data.next || rows.length < 50) break;
+    offset += rows.length;
+  }
+  return all;
+}
+
+async function loadAlbum(album) {
+  if (!album || !album.id) return;
+  currentContext = album.uri;
+  document.getElementById('playlist-title').textContent = album.name + ' · Álbum';
+  const container = document.getElementById('tracks');
+  container.textContent = 'Cargando álbum…';
+  let rows = [];
+  try {
+    rows = await loadAllAlbumItems(album, container);
+  } catch (error) {
+    container.innerHTML = '';
+    showRetryNotice(container, 'No se pudo cargar el álbum: ' + error.message, () => loadAlbum(album));
     return;
   }
   container.innerHTML = '';
-  tracks.forEach((track, index) => {
-    container.appendChild(createTrackRow(track, index + 1, () => playContext(currentContext, track.uri)));
+  if (!rows.length) {
+    container.textContent = 'Este álbum no tiene canciones disponibles.';
+    return;
+  }
+  container.appendChild(createSection('Canciones del álbum'));
+  rows.forEach((track, index) => {
+    const enriched = {
+      ...track,
+      album: { name: album.name, images: album.images || [] }
+    };
+    container.appendChild(createTrackRow(
+      enriched,
+      index + 1,
+      () => playContext(album.uri, track.uri),
+      'Reproducir',
+      { showAdd: true }
+    ));
   });
 }
 
@@ -772,9 +1173,10 @@ function asTrack(value) {
   return value && typeof value === 'object' && value.uri ? value : null;
 }
 
-function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir') {
+function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', options = {}) {
   const row = document.createElement('div');
   row.className = 'track';
+  row.dataset.trackUri = trackUriOf(track);
 
   const number = document.createElement('span');
   number.className = 'track-index';
@@ -805,11 +1207,33 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir') {
   subtitle.textContent = artists || (track.album && track.album.name) || 'Spotify';
   info.append(title, subtitle);
 
+  const membership = document.createElement('span');
+  membership.className = 'track-membership';
+  membership.textContent = '✓';
+  membership.title = 'Ya está en la playlist seleccionada';
+  membership.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
+
   const duration = document.createElement('span');
   duration.className = 'track-duration';
   duration.textContent = track.duration_ms ? formatTime(track.duration_ms) : '';
 
-  row.append(number, artButton, info, duration);
+  const actions = document.createElement('div');
+  actions.className = 'track-actions';
+  if (options.showAdd && row.dataset.trackUri.startsWith('spotify:track:')) {
+    const addButton = document.createElement('button');
+    addButton.type = 'button';
+    addButton.className = 'track-add-btn';
+    addButton.textContent = '+';
+    addButton.title = 'Añadir a una playlist';
+    addButton.setAttribute('aria-label', 'Añadir a una playlist');
+    addButton.addEventListener('click', event => {
+      event.stopPropagation();
+      openAddModal(track);
+    });
+    actions.appendChild(addButton);
+  }
+
+  row.append(number, artButton, info, membership, duration, actions);
   return row;
 }
 
@@ -862,7 +1286,13 @@ async function searchTracks() {
     if (tracks.length) {
       container.appendChild(createSection('Canciones'));
       tracks.forEach((track, index) => {
-        container.appendChild(createTrackRow(track, index + 1, () => playUris([track.uri])));
+        container.appendChild(createTrackRow(
+          track,
+          index + 1,
+          () => playUris([track.uri]),
+          'Reproducir',
+          { showAdd: true }
+        ));
       });
     }
     if (albums.length) {
@@ -873,7 +1303,7 @@ async function searchTracks() {
           artists: album.artists,
           album: { images: album.images },
           uri: album.uri
-        }, index + 1, () => playContext(album.uri)));
+        }, index + 1, () => loadAlbum(album), 'Ver canciones del álbum'));
       });
     }
     if (artists.length) {
@@ -899,8 +1329,9 @@ async function searchTracks() {
       }
     }
     container.innerHTML = '';
-    if (isOwnerBrowser()) showOfflineNotice(container, 'búsqueda en el catálogo guardado');
-    else {
+    if (isOwnerBrowser()) {
+      showRetryNotice(container, 'Búsqueda en el catálogo guardado: ' + error.message, searchTracks);
+    } else {
       showRestrictedNotice(container);
       return;
     }

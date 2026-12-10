@@ -518,6 +518,130 @@ button.ghost:hover {
   flex-shrink: 0;
 }
 
+.track-membership[hidden] {
+  display: none;
+}
+
+.track-membership {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #1ed760;
+  color: #08130c;
+  font-size: 12px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.track-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.track-add-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  font-size: 19px;
+  line-height: 1;
+}
+
+.track-add-btn:hover,
+.track-add-btn:focus-visible {
+  background: #1ed760;
+  color: #08130c;
+  border-color: #1ed760;
+}
+
+.retry-btn {
+  margin-left: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 193, 7, 0.5);
+  background: transparent;
+  color: #ffd966;
+  font-size: 11px;
+}
+
+.add-card {
+  width: min(520px, 100%);
+  text-align: left;
+}
+
+.add-track-name {
+  font-weight: 700;
+  color: #ffffff !important;
+}
+
+.add-playlist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 45vh;
+  overflow-y: auto;
+  margin-top: 16px;
+}
+
+.add-playlist-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+  text-align: left;
+}
+
+.add-playlist-option:hover,
+.add-playlist-option:focus-visible {
+  background: rgba(30, 215, 96, 0.15);
+  border-color: rgba(30, 215, 96, 0.5);
+}
+
+.add-playlist-option span {
+  color: #1ed760;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.add-empty {
+  color: #b3b3b3;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 112px;
+  z-index: 200;
+  transform: translateX(-50%);
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 18px;
+  border-radius: 999px;
+  background: #1ed760;
+  color: #08130c;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+
+.toast.error {
+  background: #ff5c5c;
+  color: #ffffff;
+}
+
 .result-section {
   margin: 12px 0 4px;
   font-size: 15px;

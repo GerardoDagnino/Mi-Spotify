@@ -139,6 +139,7 @@ async function handleSimplePost(request) {
       {
         status: response.status,
         type: response.headers.get('Content-Type') || 'application/json',
+        retryAfter: response.headers.get('Retry-After'),
         body: toBase64(buffer)
       },
       200,

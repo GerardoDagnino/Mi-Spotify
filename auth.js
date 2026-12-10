@@ -5,6 +5,8 @@ const REDIRECT_URI = window.location.hostname.endsWith('.github.io')
 const SCOPES = [
   'playlist-read-private',
   'playlist-read-collaborative',
+  'playlist-modify-public',
+  'playlist-modify-private',
   'streaming',
   'user-read-private',
   'user-read-email',
@@ -76,6 +78,36 @@ function parseCallback() {
   return code;
 }
 
+function wait(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function requestToken(body) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const response = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+        signal: controller.signal
+      }).finally(() => clearTimeout(timer));
+      if (response.status === 429 || response.status >= 500) {
+        lastError = new Error('Spotify respondió ' + response.status + ' al renovar la sesión.');
+        await wait(700 * Math.pow(2, attempt));
+        continue;
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      await wait(700 * Math.pow(2, attempt));
+    }
+  }
+  throw lastError || new Error('No se pudo conectar con Spotify para renovar la sesión.');
+}
+
 async function exchangeCode(code) {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -84,11 +116,7 @@ async function exchangeCode(code) {
     client_id: CLIENT_ID,
     code_verifier: sessionStorage.getItem(VERIFIER_KEY)
   });
-  const response = await fetch('https://accounts.spotify.com/api/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString()
-  });
+  const response = await requestToken(body);
   if (!response.ok) throw new Error('No se pudo obtener el token (' + response.status + ')');
   const data = await response.json();
   sessionStorage.removeItem(VERIFIER_KEY);
@@ -122,13 +150,14 @@ async function getValidAccessToken() {
     refresh_token: tokens.refresh_token,
     client_id: CLIENT_ID
   });
-  const response = await fetch('https://accounts.spotify.com/api/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString()
-  });
+  let response;
+  try {
+    response = await requestToken(body);
+  } catch (error) {
+    throw new Error('No se pudo renovar la sesión con Spotify: ' + error.message);
+  }
   if (!response.ok) {
-    logout();
+    if (response.status === 400 || response.status === 401) logout();
     return null;
   }
   const updated = saveTokens(await response.json());
