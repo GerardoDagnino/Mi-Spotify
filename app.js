@@ -1279,15 +1279,8 @@ async function loadAllPlaylistItems(playlistId, container) {
   return all;
 }
 
-function renderPlaylistTracks(rows, container, playlist, filter = 'all', retryMessage = '') {
-  let tracks = rows.map(row => asTrack(row.item) || asTrack(row.track)).filter(Boolean);
-  // Aplicar filtro de "últimas"
-  if (window.playlistFilter === 'last10') {
-    tracks = tracks.slice(-10);
-  } else if (window.playlistFilter === 'last20') {
-    tracks = tracks.slice(-20);
-  }
-  // else 'all' -> mostrar todas
+function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
+  const tracks = rows.map(row => asTrack(row.item) || asTrack(row.track)).filter(Boolean);
   currentPlaylistTrackIds = new Set(tracks.map(trackUriOf).filter(Boolean));
   container.innerHTML = '';
   if (retryMessage) {
