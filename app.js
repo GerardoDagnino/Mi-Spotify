@@ -2014,7 +2014,7 @@ function fillHomeMixes(body, topArtists) {
     body.appendChild(createHomeMediaCard({
       name: 'Mix de ' + (artist.name || 'artista'),
       images: artist.images || [],
-      subtitle: 'Sus más escuchadas',
+      subtitle: 'Sus populares',
       badge: 'Mix',
       className: 'home-media-card--mix',
       title: 'Reproducir mix de ' + (artist.name || 'artista'),
@@ -2321,7 +2321,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   target.appendChild(initialHero);
   const loading = document.createElement('p');
   loading.className = 'artist-loading';
-  loading.textContent = 'Buscando canciones más escuchadas, álbumes y conciertos…';
+  loading.textContent = 'Buscando canciones populares, álbumes y conciertos…';
   target.appendChild(loading);
 
   const market = (currentUser && currentUser.country) || 'US';
@@ -2362,7 +2362,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
     topTracks.slice(0, desiredTracks).forEach((track, index) => {
       grid.appendChild(createArtistTrackCard(track, uris, index));
     });
-    target.appendChild(createArtistBlock('Más escuchadas', 'Las más populares de ' + (fullArtist.name || 'este artista'), grid));
+    target.appendChild(createArtistBlock('Populares', 'Las más escuchadas por todos los oyentes', grid));
   }
 
   if (recommendedAlbums.length) {
@@ -2395,7 +2395,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   if (!topTracks.length && !recommendedAlbums.length && !liveAlbums.length) {
     const error = document.createElement('p');
     error.className = 'artist-empty';
-    error.textContent = 'No se pudieron cargar las canciones más escuchadas de este artista.';
+    error.textContent = 'No se pudieron cargar las canciones populares de este artista.';
     target.appendChild(error);
   }
   updatePlayingTrackHighlight(currentTrack);
@@ -2579,7 +2579,7 @@ async function searchTracks() {
       artists.forEach((artist, index) => {
         const row = createTrackRow({ name: artist.name, uri: artist.uri }, index + 1, () => {
           loadArtistPage(artist);
-        }, 'Ver más escuchadas');
+        }, 'Ver populares');
         const info = row.querySelector('.track-info-row small');
         if (info) info.textContent = 'Artista';
         container.appendChild(row);
