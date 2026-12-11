@@ -1860,8 +1860,6 @@ function shuffledUris(uris) {
   return copy;
 }
 
-let artistTopTracksUnavailable = false;
-
 function mergeArtistTrackLists(limit, ...lists) {
   const tracks = [];
   const seen = new Set();
@@ -1893,20 +1891,13 @@ async function searchArtistTracks(artist, market, limit) {
   if (!name) return [];
   const queries = ['artist:"' + name.replace(/"/g, '') + '"', name];
   for (const query of queries) {
-    const collected = [];
-    for (let offset = 0; offset < limit; offset += 10) {
-      try {
-        const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-        const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track&limit=10&offset=' + offset + suffix);
-        const items = data && data.tracks && Array.isArray(data.tracks.items) ? data.tracks.items : [];
-        collected.push(...items);
-        if (items.length < 10) break;
-      } catch (error) {
-        break;
-      }
-    }
-    const tracks = rankArtistTracks(collected, artist, name, limit);
-    if (tracks.length) return tracks;
+    try {
+      const suffix = market ? '&market=' + encodeURIComponent(market) : '';
+      const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track&limit=10&offset=0' + suffix);
+      const items = data && data.tracks && Array.isArray(data.tracks.items) ? data.tracks.items : [];
+      const tracks = rankArtistTracks(items, artist, name, limit);
+      if (tracks.length) return tracks;
+    } catch (error) {}
   }
   return [];
 }
@@ -2075,20 +2066,26 @@ async function fetchArtistAlbumPages(artist, market, groups, max, albums, seen) 
 }
 
 async function fetchArtistAlbums(artist, market) {
+  const collect = async groups => {
+    const list = [];
+    const seen = new Set();
+    await fetchArtistAlbumPages(artist, market, groups, 10, list, seen);
+    return list;
+  };
+  const [own, appeared, searched] = await Promise.all([
+    collect('album,single,compilation'),
+    collect('appears_on'),
+    searchArtistAlbums(artist, market, 10)
+  ]);
   const albums = [];
   const seen = new Set();
-  await fetchArtistAlbumPages(artist, market, 'album,single,compilation', 12, albums, seen);
-  if (albums.length < 6) {
-    await fetchArtistAlbumPages(artist, market, 'appears_on', 12, albums, seen);
-  }
-  if (albums.length < 6) {
-    const searched = await searchArtistAlbums(artist, market, 10);
-    searched.forEach(album => {
+  [own, appeared, searched].forEach(list => {
+    (Array.isArray(list) ? list : []).forEach(album => {
       if (!album || !album.id || seen.has(album.id)) return;
       seen.add(album.id);
       albums.push(album);
     });
-  }
+  });
   return albums.slice(0, 12);
 }
 
@@ -2108,34 +2105,35 @@ function loadArtistAlbums(artist, market, limit = 6) {
   return pending.then(albums => albums.slice(0, limit));
 }
 
-async function loadArtistTopTracks(artist, market, limit = 10) {
-  if (!artist || !artist.id) return [];
-  let topTracks = [];
-  if (!artistTopTracksUnavailable) {
-    try {
-      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/top-tracks?market=' + encodeURIComponent(market));
-      topTracks = (data.tracks || []).filter(track => track && track.uri);
-      if (topTracks.length >= limit) return topTracks.slice(0, limit);
-    } catch (error) {
-      if (isForbidden(error) || /404|not found/i.test(error.message || '')) artistTopTracksUnavailable = true;
-    }
+const artistTopTracksCache = new Map();
+
+function loadArtistTopTracks(artist, market, limit = 10) {
+  if (!artist || !artist.id) return Promise.resolve([]);
+  const key = artist.id + '|' + String(market || '').toUpperCase() + '|' + limit;
+  let pending = artistTopTracksCache.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const [embedded, searched] = await Promise.all([
+        loadEmbedArtistTracks(artist, market),
+        searchArtistTracks(artist, market, limit)
+      ]);
+      let merged = mergeArtistTrackLists(limit, embedded, searched);
+      if (merged.length >= limit) return merged;
+
+      const albums = await loadArtistAlbums(artist, market, 10);
+      const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
+      merged = mergeArtistTrackLists(limit, merged, albumTracks);
+      if (merged.length >= limit) return merged;
+
+      const albumSearched = await Promise.all(albums.slice(0, 5).map(album => searchAlbumTracks(artist, album, market)));
+      return mergeArtistTrackLists(limit, merged, ...albumSearched);
+    })().catch(() => []);
+    artistTopTracksCache.set(key, pending);
+    pending.then(tracks => {
+      if (!tracks.length) artistTopTracksCache.delete(key);
+    });
   }
-
-  const embedded = await loadEmbedArtistTracks(artist, market);
-  topTracks = mergeArtistTrackLists(limit, topTracks, embedded);
-  if (topTracks.length >= limit) return topTracks;
-
-  const searched = await searchArtistTracks(artist, market, limit);
-  let merged = mergeArtistTrackLists(limit, topTracks, searched);
-  if (merged.length >= limit) return merged;
-
-  const albums = await loadArtistAlbums(artist, market, 10);
-  const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
-  merged = mergeArtistTrackLists(limit, merged, albumTracks);
-  if (merged.length >= limit) return merged;
-
-  const albumSearched = await Promise.all(albums.slice(0, 5).map(album => searchAlbumTracks(artist, album, market)));
-  return mergeArtistTrackLists(limit, merged, ...albumSearched);
+  return pending;
 }
 
 async function playArtistSelection(artist, radio) {
