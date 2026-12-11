@@ -79,7 +79,16 @@
           <input id="search-input" type="search" placeholder="Buscar artistas, canciones, álbumes…" />
           <button id="search-btn">Buscar</button>
         </div>
-        <h2 id="playlist-title">Inicio</h2>
+<div class="playlist-filter-bar">
+  <label for="playlist-filter" class="filter-label">Filtrar:</label>
+  <select id="playlist-filter">
+    <option value="all">Todas</option>
+    <option value="last10">Últimas 10</option>
+    <option value="last20">Últimas 20</option>
+  </select>
+</div>
+
+<h2 id="playlist-title">Inicio</h2>
         <div id="tracks"></div>
       </div>
     </section>
