@@ -561,6 +561,77 @@ button.ghost:hover {
   border-color: #1ed760;
 }
 
+.track-remove-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 92, 92, 0.35);
+  background: rgba(255, 92, 92, 0.08);
+  color: #ff8a8a;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.track-remove-btn:hover,
+.track-remove-btn:focus-visible {
+  background: #ff5c5c;
+  color: #ffffff;
+  border-color: #ff5c5c;
+}
+
+.track-remove-btn[hidden] {
+  display: none;
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.add-card .create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  color: #d8d8d8;
+}
+
+.create-field input {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid #333333;
+  background: #101010;
+  color: #ffffff;
+  font: inherit;
+}
+
+.create-field input:focus {
+  outline: 2px solid rgba(30, 215, 96, 0.5);
+  outline-offset: 1px;
+}
+
+.add-card .create-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  color: #d8d8d8;
+}
+
+.create-check input {
+  accent-color: #1ed760;
+}
+
+.logout-card .error {
+  color: #ff6b6b;
+}
+
 .retry-btn {
   margin-left: 10px;
   padding: 4px 10px;

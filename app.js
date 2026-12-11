@@ -18,6 +18,7 @@ let currentVolume = 0.8;
 let currentPlaylist = null;
 let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
+let currentUser = null;
 let addModalTrack = null;
 let lastApiDebug = null;
 let directApiBlocked = false;
@@ -165,8 +166,11 @@ function trackUriOf(track) {
 
 function updateTrackMembershipIndicators() {
   document.querySelectorAll('[data-track-uri]').forEach(row => {
+    const inPlaylist = currentPlaylistTrackIds.has(row.dataset.trackUri);
     const badge = row.querySelector('.track-membership');
-    if (badge) badge.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
+    if (badge) badge.hidden = !inPlaylist;
+    const removeButton = row.querySelector('.track-remove-btn');
+    if (removeButton) removeButton.hidden = !inPlaylist;
   });
 }
 
@@ -260,6 +264,80 @@ function closeAddModal() {
   addModalTrack = null;
 }
 
+function closeCreateModal() {
+  const modal = document.getElementById('create-modal');
+  if (modal) modal.hidden = true;
+}
+
+function openCreateModal() {
+  const modal = document.getElementById('create-modal');
+  if (!modal) return;
+  const nameInput = document.getElementById('create-playlist-name');
+  const descInput = document.getElementById('create-playlist-desc');
+  const publicInput = document.getElementById('create-playlist-public');
+  const error = document.getElementById('create-error');
+  if (nameInput) nameInput.value = '';
+  if (descInput) descInput.value = '';
+  if (publicInput) publicInput.checked = false;
+  if (error) error.textContent = '';
+  modal.hidden = false;
+  if (nameInput) nameInput.focus();
+}
+
+async function createPlaylist() {
+  const nameInput = document.getElementById('create-playlist-name');
+  const descInput = document.getElementById('create-playlist-desc');
+  const publicInput = document.getElementById('create-playlist-public');
+  const error = document.getElementById('create-error');
+  const button = document.getElementById('create-confirm');
+  const name = nameInput ? nameInput.value.trim() : '';
+  if (!name) {
+    if (error) error.textContent = 'Escribe un nombre para la playlist.';
+    if (nameInput) nameInput.focus();
+    return;
+  }
+
+  if (error) error.textContent = '';
+  if (button) button.disabled = true;
+  try {
+    let user = currentUser;
+    if (!user || !user.id) {
+      user = await api('/v1/me');
+      currentUser = user;
+    }
+    const payload = JSON.stringify({
+      name: name,
+      description: descInput ? descInput.value.trim() : '',
+      public: !!(publicInput && publicInput.checked)
+    });
+    let created;
+    try {
+      created = await api('/v1/users/' + encodeURIComponent(user.id) + '/playlists', {
+        method: 'POST',
+        body: payload
+      });
+    } catch (error) {
+      if (!/404|405|not found|method/i.test(error.message || '')) throw error;
+      created = await api('/v1/me/playlists', { method: 'POST', body: payload });
+    }
+    closeCreateModal();
+    showToast('Playlist "' + name + '" creada.');
+    await loadPlaylists();
+    const selected = userPlaylists.find(item => item.id === (created && created.id));
+    if (selected) {
+      await loadTracks(selected);
+    }
+  } catch (createError) {
+    if (/403|forbidden|scope|permiso/i.test(createError.message || '')) {
+      if (error) error.textContent = 'Tu sesión no tiene permiso para crear playlists. Cierra sesión y vuelve a entrar.';
+    } else if (error) {
+      error.textContent = createError.message || 'No se pudo crear la playlist.';
+    }
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 function openAddModal(track) {
   if (!trackUriOf(track).startsWith('spotify:track:')) return;
   addModalTrack = track;
@@ -333,6 +411,55 @@ async function addTrackToPlaylist(playlist, track) {
     currentPlaylistTrackIds.add(uri);
     updateTrackMembershipIndicators();
   }
+}
+
+async function removeTrackFromPlaylist(playlist, track) {
+  if (!playlist || !playlist.id) {
+    showToast('Elige una playlist primero.', true);
+    return;
+  }
+  const uri = trackUriOf(track);
+  if (!uri.startsWith('spotify:track:')) return;
+  const endpoint = '/v1/playlists/' + encodeURIComponent(playlist.id) + '/items';
+  try {
+    await api(endpoint, {
+      method: 'DELETE',
+      body: JSON.stringify({ items: [{ uri: uri }] })
+    });
+  } catch (error) {
+    if (/403|forbidden|scope|permiso/i.test(error.message || '')) {
+      showToast('Tu sesión no tiene permiso para modificar playlists. Cierra sesión y vuelve a entrar.', true);
+      return;
+    }
+    try {
+      await api(endpoint, {
+        method: 'DELETE',
+        body: JSON.stringify({ tracks: [{ uri: uri }] })
+      });
+    } catch (fallbackError) {
+      showToast('No se pudo quitar: ' + (fallbackError.message || 'error de red.'), true);
+      return;
+    }
+  }
+
+  currentPlaylistTrackIds.delete(uri);
+  const cacheKey = 'spotify_tracks_' + playlist.id;
+  const cached = cacheGet(cacheKey, []);
+  if (cached.length) {
+    cacheSet(cacheKey, cached.filter(row => trackUriOf(asTrack(row.item) || asTrack(row.track)) !== uri));
+  }
+  updateTrackMembershipIndicators();
+
+  if (currentContext === playlist.uri) {
+    const container = document.getElementById('tracks');
+    Array.from(container.querySelectorAll('[data-track-uri]')).forEach(row => {
+      if (row.dataset.trackUri === uri) row.remove();
+    });
+    if (!container.querySelector('.track')) {
+      container.textContent = 'No hay canciones disponibles para esta playlist.';
+    }
+  }
+  showToast('Quitada de ' + (playlist.name || 'la playlist'));
 }
 
 const DIAG_SPOTIFY_URL = 'https://api.spotify.com/v1/search?q=diagnostico&type=track&limit=1';
@@ -655,12 +782,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('add-modal').addEventListener('click', event => {
     if (event.target.id === 'add-modal') closeAddModal();
   });
+  document.getElementById('create-playlist-btn').addEventListener('click', openCreateModal);
+  document.getElementById('create-cancel').addEventListener('click', closeCreateModal);
+  document.getElementById('create-confirm').addEventListener('click', createPlaylist);
+  document.getElementById('create-modal').addEventListener('click', event => {
+    if (event.target.id === 'create-modal') closeCreateModal();
+  });
+  document.getElementById('create-playlist-name').addEventListener('keydown', event => {
+    if (event.key === 'Enter') createPlaylist();
+  });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     const logoutModal = document.getElementById('logout-modal');
     const addModal = document.getElementById('add-modal');
+    const createModal = document.getElementById('create-modal');
     if (!logoutModal.hidden) closeLogoutModal();
     else if (!addModal.hidden) closeAddModal();
+    else if (!createModal.hidden) closeCreateModal();
   });
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
@@ -703,7 +841,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     seeking = false;
   });
   setInterval(updateProgressFromPlayer, 250);
-  runDiagnostics();
+  const diagPanel = document.getElementById('diag-panel');
+  if (diagPanel && !diagPanel.hidden) runDiagnostics();
 
   try {
     const code = parseCallback();
@@ -726,6 +865,7 @@ async function showApp() {
   userArea.innerHTML = '';
   try {
     const me = await api('/v1/me');
+    currentUser = me;
     if (me.email && me.email.toLowerCase() === OWNER_EMAIL) {
       localStorage.setItem(OWNER_KEY, OWNER_EMAIL);
     }
@@ -752,8 +892,10 @@ function decodeProxyEnvelope(wrapper) {
   }
   const headers = { 'Content-Type': wrapper.type || 'application/json' };
   if (wrapper.retryAfter) headers['Retry-After'] = String(wrapper.retryAfter);
-  return new Response(bytes, {
-    status: Number(wrapper.status) || 200,
+  const status = Number(wrapper.status) || 200;
+  const nullBody = status === 204 || status === 205 || status === 304;
+  return new Response(nullBody ? null : bytes, {
+    status,
     headers
   });
 }
@@ -849,7 +991,7 @@ async function api(path, options = {}) {
         const response = await fetchWithTimeout(url, directInit, 8000);
         lastResponse = response;
         debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
-        if (response.ok && isJsonResponse(response)) {
+        if (response.ok && (isJsonResponse(response) || response.status === 204)) {
           debug.status = 'HTTP ' + response.status;
           debug.ms = Date.now() - started;
           lastApiDebug = debug;
@@ -1045,7 +1187,13 @@ function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
     return;
   }
   tracks.forEach((track, index) => {
-    container.appendChild(createTrackRow(track, index + 1, () => playContext(currentContext, track.uri)));
+    container.appendChild(createTrackRow(
+      track,
+      index + 1,
+      () => playContext(currentContext, track.uri),
+      'Reproducir',
+      { showRemove: true }
+    ));
   });
 }
 
@@ -1157,7 +1305,7 @@ async function loadAlbum(album) {
       index + 1,
       () => playContext(album.uri, track.uri),
       'Reproducir',
-      { showAdd: true }
+      { showAdd: true, showRemove: true }
     ));
   });
 }
@@ -1232,6 +1380,20 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
     });
     actions.appendChild(addButton);
   }
+  if (options.showRemove && row.dataset.trackUri.startsWith('spotify:track:')) {
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'track-remove-btn';
+    removeButton.textContent = '−';
+    removeButton.title = 'Quitar de la playlist seleccionada';
+    removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
+    removeButton.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
+    removeButton.addEventListener('click', event => {
+      event.stopPropagation();
+      removeTrackFromPlaylist(currentPlaylist, track);
+    });
+    actions.appendChild(removeButton);
+  }
 
   row.append(number, artButton, info, membership, duration, actions);
   return row;
@@ -1285,13 +1447,14 @@ async function searchTracks() {
 
     if (tracks.length) {
       container.appendChild(createSection('Canciones'));
+      const trackUris = tracks.map(track => track.uri).filter(Boolean);
       tracks.forEach((track, index) => {
         container.appendChild(createTrackRow(
           track,
           index + 1,
-          () => playUris([track.uri]),
+          () => playUris(trackUris, false, index),
           'Reproducir',
-          { showAdd: true }
+          { showAdd: true, showRemove: true }
         ));
       });
     }
@@ -1340,26 +1503,36 @@ async function searchTracks() {
       return;
     }
     container.appendChild(createSection('Canciones guardadas'));
-    found.slice(0, 100).forEach((track, index) => {
-      container.appendChild(createTrackRow(track, index + 1, () => playUris([track.uri])));
+    const foundTracks = found.slice(0, 100);
+    const foundUris = foundTracks.map(track => track.uri).filter(Boolean);
+    foundTracks.forEach((track, index) => {
+      container.appendChild(createTrackRow(
+        track,
+        index + 1,
+        () => playUris(foundUris, false, index),
+        'Reproducir',
+        { showRemove: true }
+      ));
     });
   }
 }
 
-async function playUris(uris, quiet = false) {
+async function playUris(uris, quiet = false, startIndex = 0) {
   if (!deviceId) {
     if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
+  const body = { uris: uris };
+  if (startIndex > 0) body.offset = { position: startIndex };
   try {
     await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
-      body: JSON.stringify({ uris: uris })
+      body: JSON.stringify(body)
     });
     return true;
   } catch (error) {
     if (!quiet) {
-      setDeviceInfo('Red bloqueada: inicia la canción desde tu móvil eligiendo este navegador como dispositivo; luego usa los controles.');
+      setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
     }
     return false;
   }
@@ -1440,7 +1613,7 @@ async function playContext(contextUri, trackUri) {
       body: JSON.stringify(body)
     });
   } catch (error) {
-    setDeviceInfo('Red bloqueada: inicia la canción desde tu móvil eligiendo este navegador como dispositivo; luego usa los controles.');
+    setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
 }
 

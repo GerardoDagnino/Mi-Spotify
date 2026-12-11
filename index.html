@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=12" />
+  <link rel="stylesheet" href="styles.css?v=13" />
 </head>
 <body>
   <header>
@@ -15,7 +15,7 @@
     <div id="user-area"></div>
   </header>
 
-  <aside id="diag-panel" class="diag-panel">
+  <aside id="diag-panel" class="diag-panel" hidden>
     <button id="diag-toggle" class="diag-toggle" type="button" aria-expanded="false" aria-controls="diag-body">
       <span id="diag-dot" class="diag-dot"></span>
       <span>Diagnóstico de red</span>
@@ -54,7 +54,10 @@
       <div class="playlists-panel">
         <div class="panel-title">
           <h2>Mis playlists</h2>
-          <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
+          <div class="panel-actions">
+            <button id="create-playlist-btn" class="small ghost" title="Crear una playlist nueva">Crear</button>
+            <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
+          </div>
         </div>
         <div id="playlists"></div>
       </div>
@@ -123,10 +126,28 @@
     </div>
   </div>
 
+  <div id="create-modal" class="logout-modal" hidden>
+    <div class="logout-card add-card" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+      <h2 id="create-modal-title">Crear playlist</h2>
+      <label class="create-field"><span>Nombre</span>
+        <input id="create-playlist-name" type="text" maxlength="100" autocomplete="off">
+      </label>
+      <label class="create-field"><span>Descripción (opcional)</span>
+        <input id="create-playlist-desc" type="text" maxlength="300" autocomplete="off">
+      </label>
+      <label class="create-check"><input id="create-playlist-public" type="checkbox"> Pública</label>
+      <p id="create-error" class="error"></p>
+      <div class="logout-actions">
+        <button id="create-confirm" class="primary">Crear</button>
+        <button id="create-cancel" class="ghost">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 
   <script src="auth.js?v=13"></script>
-  <script src="app.js?v=41"></script>
+  <script src="app.js?v=42"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>
