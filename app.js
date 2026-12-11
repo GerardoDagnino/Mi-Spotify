@@ -1911,13 +1911,43 @@ async function searchArtistTracks(artist, market, limit) {
   return [];
 }
 
-async function loadArtistAlbumTracks(artist, market, limit) {
+async function searchAlbumTracks(artist, album, market) {
+  const artistName = String(artist.name || '').trim();
+  const albumName = String(album && album.name || '').trim();
+  if (!artistName || !albumName) return [];
+  const needle = normalizeSearchText(artistName);
+  const title = normalizeSearchText(albumName);
+  const queries = [
+    'artist:"' + artistName.replace(/"/g, '') + '" album:"' + albumName.replace(/"/g, '') + '"',
+    artistName + ' ' + albumName
+  ];
+  for (const query of queries) {
+    try {
+      const suffix = market ? '&market=' + encodeURIComponent(market) : '';
+      const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track&limit=10&offset=0' + suffix);
+      const items = data && data.tracks && Array.isArray(data.tracks.items) ? data.tracks.items : [];
+      const matching = items.filter(track => {
+        const trackTitle = normalizeSearchText(track.album && track.album.name);
+        const albumMatch = trackTitle && (trackTitle === title || trackTitle.includes(title) || title.includes(trackTitle));
+        const artistMatch = (track.artists || []).some(item => {
+          if (item.id && item.id === artist.id) return true;
+          const itemName = normalizeSearchText(item.name);
+          return itemName && (itemName === needle || itemName.includes(needle) || needle.includes(itemName));
+        });
+        return albumMatch && artistMatch;
+      });
+      if (matching.length) return matching;
+    } catch (error) {}
+  }
+  return [];
+}
+
+async function loadArtistAlbumTracks(artist, market, limit, albums) {
   try {
     const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-    const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10' + suffix);
-    const albums = (data && Array.isArray(data.items) ? data.items : []).filter(album => album && album.id).slice(0, 5);
-    if (!albums.length) return [];
-    const results = await Promise.all(albums.map(album => (
+    const list = Array.isArray(albums) ? albums : await loadArtistAlbums(artist, market, 10);
+    if (!list.length) return [];
+    const results = await Promise.all(list.slice(0, 5).map(album => (
       api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=10' + suffix)
         .then(albumTracks => ({ album, albumTracks }))
         .catch(() => null)
@@ -1939,14 +1969,11 @@ async function loadArtistAlbumTracks(artist, market, limit) {
   }
 }
 
-async function loadArtistAlbums(artist, market, limit = 30) {
-  if (!artist || !artist.id) return [];
-  const albums = [];
-  const seen = new Set();
+async function fetchArtistAlbumPages(artist, market, groups, max, albums, seen) {
   const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-  for (let offset = 0; offset < limit; offset += 10) {
+  for (let offset = 0; offset < max; offset += 10) {
     try {
-      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&offset=' + offset + suffix);
+      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=' + groups + '&limit=10&offset=' + offset + suffix);
       const items = data && Array.isArray(data.items) ? data.items : [];
       items.forEach(album => {
         if (!album || !album.id || seen.has(album.id)) return;
@@ -1958,7 +1985,32 @@ async function loadArtistAlbums(artist, market, limit = 30) {
       break;
     }
   }
-  return albums.slice(0, limit);
+}
+
+async function fetchArtistAlbums(artist, market) {
+  const albums = [];
+  const seen = new Set();
+  await fetchArtistAlbumPages(artist, market, 'album,single,compilation', 12, albums, seen);
+  if (albums.length < 6) {
+    await fetchArtistAlbumPages(artist, market, 'appears_on', 12, albums, seen);
+  }
+  return albums.slice(0, 12);
+}
+
+const artistAlbumsCache = new Map();
+
+function loadArtistAlbums(artist, market, limit = 6) {
+  if (!artist || !artist.id) return Promise.resolve([]);
+  const key = artist.id + '|' + String(market || '').toUpperCase();
+  let pending = artistAlbumsCache.get(key);
+  if (!pending) {
+    pending = fetchArtistAlbums(artist, market).catch(() => {
+      artistAlbumsCache.delete(key);
+      return [];
+    });
+    artistAlbumsCache.set(key, pending);
+  }
+  return pending.then(albums => albums.slice(0, limit));
 }
 
 async function loadArtistTopTracks(artist, market, limit = 10) {
@@ -1975,10 +2027,16 @@ async function loadArtistTopTracks(artist, market, limit = 10) {
   }
 
   const searched = await searchArtistTracks(artist, market, limit);
-  const merged = mergeArtistTrackLists(limit, topTracks, searched);
+  let merged = mergeArtistTrackLists(limit, topTracks, searched);
   if (merged.length >= limit) return merged;
-  const albumTracks = await loadArtistAlbumTracks(artist, market, limit);
-  return mergeArtistTrackLists(limit, merged, albumTracks);
+
+  const albums = await loadArtistAlbums(artist, market, 10);
+  const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
+  merged = mergeArtistTrackLists(limit, merged, albumTracks);
+  if (merged.length >= limit) return merged;
+
+  const albumSearched = await Promise.all(albums.slice(0, 5).map(album => searchAlbumTracks(artist, album, market)));
+  return mergeArtistTrackLists(limit, merged, ...albumSearched);
 }
 
 async function playArtistSelection(artist, radio) {
@@ -2347,8 +2405,8 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   target.appendChild(loading);
 
   const market = (currentUser && currentUser.country) || 'US';
-  const desiredTracks = 10;
-  const desiredAlbums = compact ? 12 : 30;
+  const desiredTracks = compact ? 10 : 15;
+  const desiredAlbums = 6;
   const results = await Promise.allSettled([
     api('/v1/artists/' + encodeURIComponent(artist.id)),
     loadArtistTopTracks(artist, market, desiredTracks),
@@ -2403,7 +2461,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
       const liveTitle = document.createElement('h4');
       liveTitle.className = 'artist-live-title';
       liveTitle.textContent = 'Álbumes en vivo';
-      content.append(liveTitle, createAlbumGrid(liveAlbums, compact ? 4 : 12));
+      content.append(liveTitle, createAlbumGrid(liveAlbums, 6));
     }
     const concertTitle = document.createElement('h4');
     concertTitle.className = 'artist-live-title';
