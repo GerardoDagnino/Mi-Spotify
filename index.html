@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=14" />
+  <link rel="stylesheet" href="styles.css?v=15" />
 </head>
 <body>
   <header>
@@ -52,8 +52,12 @@
 
     <section id="app-screen" hidden>
       <div class="playlists-panel">
+        <button id="home-btn" class="home-nav active" type="button">
+          <span class="home-nav-icon" aria-hidden="true">⌂</span>
+          <span>Inicio</span>
+        </button>
         <div class="panel-title">
-          <h2>Mis playlists</h2>
+          <h2>Tu biblioteca</h2>
           <div class="panel-actions">
             <button id="create-playlist-btn" class="small ghost" title="Crear una playlist nueva">Crear</button>
             <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
@@ -63,10 +67,11 @@
       </div>
       <div class="tracks-panel">
         <div class="search-row">
-          <input id="search-input" type="search" placeholder="Buscar canciones en Spotify" />
+          <span class="search-icon" aria-hidden="true"></span>
+          <input id="search-input" type="search" placeholder="Buscar artistas, canciones, álbumes…" />
           <button id="search-btn">Buscar</button>
         </div>
-        <h2 id="playlist-title">Selecciona una playlist</h2>
+        <h2 id="playlist-title">Inicio</h2>
         <div id="tracks"></div>
       </div>
     </section>
@@ -146,8 +151,8 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="auth.js?v=13"></script>
-  <script src="app.js?v=43"></script>
+  <script src="auth.js?v=14"></script>
+  <script src="app.js?v=44"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>

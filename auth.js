@@ -11,7 +11,9 @@ const SCOPES = [
   'user-read-private',
   'user-read-email',
   'user-read-playback-state',
-  'user-modify-playback-state'
+  'user-modify-playback-state',
+  'user-top-read',
+  'user-read-recently-played'
 ];
 
 const STATE_KEY = 'spotify_pkce_state';
@@ -134,10 +136,17 @@ function saveTokens(data) {
   const tokens = {
     access_token: data.access_token,
     refresh_token: data.refresh_token || (previous && previous.refresh_token),
-    expires_at: Date.now() + ((data.expires_in || 3600) - 60) * 1000
+    expires_at: Date.now() + ((data.expires_in || 3600) - 60) * 1000,
+    scope: data.scope || (previous && previous.scope) || ''
   };
   sessionStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
   return tokens;
+}
+
+function hasScope(scope) {
+  const tokens = getTokens();
+  if (!tokens || !tokens.scope) return false;
+  return tokens.scope.split(/\s+/).includes(scope);
 }
 
 async function getValidAccessToken() {
