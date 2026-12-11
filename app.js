@@ -20,6 +20,7 @@ let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
 let currentUser = null;
 let addModalTrack = null;
+let artistViewToken = 0;
 let lastApiDebug = null;
 let directApiBlocked = false;
 try {
@@ -1198,6 +1199,7 @@ function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
 }
 
 async function loadTracks(playlist) {
+  artistViewToken += 1;
   currentPlaylist = playlist;
   currentContext = playlist.uri;
   document.getElementById('playlist-title').textContent = playlist.name;
@@ -1277,6 +1279,7 @@ async function loadAllAlbumItems(album, container) {
 
 async function loadAlbum(album) {
   if (!album || !album.id) return;
+  artistViewToken += 1;
   currentContext = album.uri;
   document.getElementById('playlist-title').textContent = album.name + ' · Álbum';
   const container = document.getElementById('tracks');
@@ -1308,6 +1311,367 @@ async function loadAlbum(album) {
       { showAdd: true, showRemove: true }
     ));
   });
+}
+
+function normalizeSearchText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function formatArtistCount(value) {
+  const number = Number(value) || 0;
+  try {
+    return new Intl.NumberFormat('es', { notation: 'compact', maximumFractionDigits: 1 }).format(number);
+  } catch (error) {
+    return String(number);
+  }
+}
+
+function pickImage(images, minimum = 300) {
+  const list = (images || []).filter(image => image && image.url);
+  if (!list.length) return '';
+  const sized = list.find(image => (image.width || 0) >= minimum);
+  return (sized || list[0]).url;
+}
+
+function isLiveAlbum(album) {
+  return /\b(live|en vivo|ao vivo|unplugged|acustico|acústico|en directo|concert)\b/i.test(album && album.name || '');
+}
+
+function albumTypeLabel(album) {
+  const type = album && album.album_type;
+  if (type === 'single') return 'Sencillo';
+  if (type === 'compilation') return 'Recopilatorio';
+  return 'Álbum';
+}
+
+function albumYear(album) {
+  return String(album && album.release_date || '').slice(0, 4);
+}
+
+function createArtistHero(artist, topTracks) {
+  const hero = document.createElement('section');
+  hero.className = 'artist-hero';
+  const background = pickImage(artist.images, 640);
+  if (background) {
+    hero.style.backgroundImage = 'linear-gradient(100deg, rgba(8, 8, 8, 0.96), rgba(8, 8, 8, 0.6) 62%, rgba(8, 8, 8, 0.82)), url("' + background.replace(/"/g, '%22') + '")';
+  }
+
+  const artWrap = document.createElement('div');
+  artWrap.className = 'artist-hero-art-wrap';
+  const art = document.createElement('img');
+  art.className = 'artist-hero-art';
+  art.alt = artist.name || 'Artista';
+  const image = pickImage(artist.images, 300);
+  if (image) art.src = image; else art.hidden = true;
+  artWrap.appendChild(art);
+
+  const info = document.createElement('div');
+  info.className = 'artist-hero-info';
+  const kicker = document.createElement('span');
+  kicker.className = 'artist-kicker';
+  kicker.textContent = 'Artista';
+  const name = document.createElement('h2');
+  name.textContent = artist.name || 'Artista';
+  const meta = document.createElement('p');
+  meta.className = 'artist-meta';
+  const followers = artist.followers && artist.followers.total;
+  const metaParts = [];
+  if (followers) metaParts.push(formatArtistCount(followers) + ' oyentes');
+  if (artist.popularity) metaParts.push('Popularidad ' + artist.popularity + '/100');
+  meta.textContent = metaParts.join(' · ');
+  info.append(kicker, name, meta);
+
+  if (artist.genres && artist.genres.length) {
+    const genres = document.createElement('div');
+    genres.className = 'artist-genres';
+    artist.genres.slice(0, 4).forEach(genre => {
+      const chip = document.createElement('span');
+      chip.className = 'artist-genre';
+      chip.textContent = genre;
+      genres.appendChild(chip);
+    });
+    info.appendChild(genres);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'artist-actions';
+  const uris = (topTracks || []).map(track => track.uri).filter(Boolean);
+  if (uris.length) {
+    const playTop = document.createElement('button');
+    playTop.type = 'button';
+    playTop.className = 'primary';
+    playTop.textContent = 'Reproducir top';
+    playTop.addEventListener('click', () => playUris(uris, false, 0));
+    actions.appendChild(playTop);
+  }
+  const spotifyUrl = artist.external_urls && artist.external_urls.spotify;
+  if (spotifyUrl) {
+    const link = document.createElement('a');
+    link.className = 'ghost-link artist-link';
+    link.href = spotifyUrl;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Abrir en Spotify';
+    actions.appendChild(link);
+  }
+  if (actions.children.length) info.appendChild(actions);
+
+  hero.append(artWrap, info);
+  return hero;
+}
+
+function createArtistTrackCard(track, rank, topUris, index) {
+  const card = document.createElement('article');
+  card.className = 'artist-track-card';
+  card.dataset.trackUri = trackUriOf(track);
+
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'artist-track-play';
+  play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canción'));
+  const art = document.createElement('img');
+  const image = pickImage((track.album && track.album.images) || [], 160);
+  art.alt = '';
+  if (image) art.src = image; else art.hidden = true;
+  const rankLabel = document.createElement('span');
+  rankLabel.className = 'artist-track-rank';
+  rankLabel.textContent = rank;
+  play.append(art, rankLabel);
+  play.addEventListener('click', () => playUris(topUris, false, index));
+
+  const info = document.createElement('div');
+  info.className = 'artist-track-info';
+  const name = document.createElement('strong');
+  name.textContent = track.name || 'Sin título';
+  const detail = document.createElement('span');
+  detail.textContent = [
+    (track.artists || []).map(artist => artist.name).join(', '),
+    (track.album && track.album.name) || ''
+  ].filter(Boolean).join(' · ');
+  info.append(name, detail);
+
+  const side = document.createElement('div');
+  side.className = 'artist-track-side';
+  const membership = document.createElement('span');
+  membership.className = 'track-membership';
+  membership.textContent = '✓';
+  membership.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
+  const duration = document.createElement('span');
+  duration.className = 'artist-track-duration';
+  duration.textContent = track.duration_ms ? formatTime(track.duration_ms) : '';
+  const actions = document.createElement('div');
+  actions.className = 'track-actions';
+  if (card.dataset.trackUri.startsWith('spotify:track:')) {
+    const addButton = document.createElement('button');
+    addButton.type = 'button';
+    addButton.className = 'track-add-btn';
+    addButton.textContent = '+';
+    addButton.title = 'Añadir a una playlist';
+    addButton.setAttribute('aria-label', 'Añadir a una playlist');
+    addButton.addEventListener('click', event => {
+      event.stopPropagation();
+      openAddModal(track);
+    });
+    actions.appendChild(addButton);
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'track-remove-btn';
+    removeButton.textContent = '−';
+    removeButton.title = 'Quitar de la playlist seleccionada';
+    removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
+    removeButton.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
+    removeButton.addEventListener('click', event => {
+      event.stopPropagation();
+      removeTrackFromPlaylist(currentPlaylist, track);
+    });
+    actions.appendChild(removeButton);
+  }
+  side.append(membership, duration, actions);
+  card.append(play, info, side);
+  return card;
+}
+
+function createAlbumCard(album) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'artist-album-card';
+  card.title = 'Abrir ' + (album.name || 'álbum');
+  const art = document.createElement('img');
+  const image = pickImage(album.images, 300);
+  art.alt = '';
+  if (image) art.src = image; else art.hidden = true;
+  const name = document.createElement('strong');
+  name.textContent = album.name || 'Álbum';
+  const meta = document.createElement('span');
+  const parts = [albumYear(album), albumTypeLabel(album)];
+  if (album.total_tracks) parts.push(album.total_tracks + ' canciones');
+  meta.textContent = parts.filter(Boolean).join(' · ');
+  card.append(art, name, meta);
+  card.addEventListener('click', () => loadAlbum(album));
+  return card;
+}
+
+function createAlbumGrid(albums, limit) {
+  const grid = document.createElement('div');
+  grid.className = 'artist-album-grid';
+  albums.slice(0, limit).forEach(album => grid.appendChild(createAlbumCard(album)));
+  return grid;
+}
+
+function createArtistBlock(title, note, content) {
+  const block = document.createElement('section');
+  block.className = 'artist-block';
+  const head = document.createElement('div');
+  head.className = 'artist-block-head';
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  head.appendChild(heading);
+  if (note) {
+    const label = document.createElement('span');
+    label.className = 'artist-block-note';
+    label.textContent = note;
+    head.appendChild(label);
+  }
+  block.append(head, content);
+  return block;
+}
+
+function createConcertLinks(artist) {
+  const grid = document.createElement('div');
+  grid.className = 'concert-links';
+  const name = artist.name || '';
+  const links = [
+    {
+      title: 'Bandsintown',
+      note: 'Fechas y entradas',
+      url: 'https://www.bandsintown.com/search?q=' + encodeURIComponent(name)
+    },
+    {
+      title: 'Songkick',
+      note: 'Conciertos cerca de ti',
+      url: 'https://www.songkick.com/search?query=' + encodeURIComponent(name)
+    },
+    {
+      title: 'YouTube en vivo',
+      note: 'Presentaciones y conciertos',
+      url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(name + ' concierto en vivo')
+    }
+  ];
+  links.forEach(item => {
+    const link = document.createElement('a');
+    link.className = 'concert-link';
+    link.href = item.url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    const title = document.createElement('strong');
+    title.textContent = item.title;
+    const note = document.createElement('span');
+    note.textContent = item.note;
+    const arrow = document.createElement('span');
+    arrow.className = 'concert-arrow';
+    arrow.textContent = '↗';
+    link.append(title, note, arrow);
+    grid.appendChild(link);
+  });
+  return grid;
+}
+
+async function loadArtistRecommendations(artist, target, options = {}) {
+  const compact = !!options.compact;
+  const token = ++artistViewToken;
+  target.innerHTML = '';
+  const initialHero = createArtistHero(artist, []);
+  target.appendChild(initialHero);
+  const loading = document.createElement('p');
+  loading.className = 'artist-loading';
+  loading.textContent = 'Buscando mejores canciones, álbumes y conciertos…';
+  target.appendChild(loading);
+
+  const market = (currentUser && currentUser.country) || 'US';
+  const results = await Promise.allSettled([
+    api('/v1/artists/' + encodeURIComponent(artist.id)),
+    api('/v1/artists/' + encodeURIComponent(artist.id) + '/top-tracks?market=' + encodeURIComponent(market)),
+    api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=50&market=' + encodeURIComponent(market))
+  ]);
+  if (!target.isConnected || token !== artistViewToken) return;
+
+  const fullArtist = results[0].status === 'fulfilled' && results[0].value ? results[0].value : artist;
+  const topTracks = results[1].status === 'fulfilled' && results[1].value && Array.isArray(results[1].value.tracks)
+    ? results[1].value.tracks
+    : [];
+  const albumItems = results[2].status === 'fulfilled' && results[2].value && Array.isArray(results[2].value.items)
+    ? results[2].value.items
+    : [];
+
+  const albumMap = new Map();
+  albumItems.forEach(album => { if (album && album.id) albumMap.set(album.id, album); });
+  topTracks.forEach(track => {
+    if (track && track.album && track.album.id && !albumMap.has(track.album.id)) {
+      albumMap.set(track.album.id, track.album);
+    }
+  });
+  const allAlbums = Array.from(albumMap.values());
+  const liveAlbums = allAlbums.filter(isLiveAlbum);
+  const recommendedAlbums = allAlbums.filter(album => !isLiveAlbum(album));
+
+  target.innerHTML = '';
+  target.appendChild(createArtistHero(fullArtist, topTracks));
+
+  if (topTracks.length) {
+    const grid = document.createElement('div');
+    grid.className = 'artist-track-grid';
+    const uris = topTracks.map(track => track.uri).filter(Boolean);
+    topTracks.slice(0, compact ? 5 : 10).forEach((track, index) => {
+      grid.appendChild(createArtistTrackCard(track, index + 1, uris, index));
+    });
+    target.appendChild(createArtistBlock('Mejores canciones', 'Top de Spotify', grid));
+  }
+
+  if (recommendedAlbums.length) {
+    target.appendChild(createArtistBlock(
+      'Álbumes recomendados',
+      recommendedAlbums.length + ' disponibles',
+      createAlbumGrid(recommendedAlbums, compact ? 6 : 12)
+    ));
+  }
+
+  if (liveAlbums.length || artist.name) {
+    const content = document.createElement('div');
+    content.className = 'artist-live-content';
+    if (liveAlbums.length) {
+      const liveTitle = document.createElement('h4');
+      liveTitle.className = 'artist-live-title';
+      liveTitle.textContent = 'Álbumes en vivo';
+      content.append(liveTitle, createAlbumGrid(liveAlbums, compact ? 4 : 8));
+    }
+    const concertTitle = document.createElement('h4');
+    concertTitle.className = 'artist-live-title';
+    concertTitle.textContent = 'Buscar conciertos y presentaciones';
+    const concertNote = document.createElement('p');
+    concertNote.className = 'artist-live-note';
+    concertNote.textContent = 'Las fechas y entradas se abren en servicios externos.';
+    content.append(concertTitle, concertNote, createConcertLinks(fullArtist));
+    target.appendChild(createArtistBlock('En vivo', 'Conciertos y directos', content));
+  }
+
+  if (!topTracks.length && !recommendedAlbums.length && !liveAlbums.length) {
+    const error = document.createElement('p');
+    error.className = 'artist-empty';
+    error.textContent = 'No se pudieron cargar las recomendaciones de este artista.';
+    target.appendChild(error);
+  }
+}
+
+async function loadArtistPage(artist) {
+  if (!artist || !artist.id) return;
+  currentContext = null;
+  document.getElementById('playlist-title').textContent = artist.name || 'Artista';
+  const container = document.getElementById('tracks');
+  await loadArtistRecommendations(artist, container, { compact: false });
 }
 
 function createSection(title) {
@@ -1430,6 +1794,7 @@ async function updateProgressFromPlayer() {
 async function searchTracks() {
   const query = document.getElementById('search-input').value.trim();
   if (!query) return;
+  artistViewToken += 1;
   currentContext = null;
   document.getElementById('playlist-title').textContent = 'Resultados para "' + query + '"';
   const container = document.getElementById('tracks');
@@ -1473,12 +1838,24 @@ async function searchTracks() {
       container.appendChild(createSection('Artistas'));
       artists.forEach((artist, index) => {
         const row = createTrackRow({ name: artist.name, uri: artist.uri }, index + 1, () => {
-          document.getElementById('search-input').value = artist.name;
-          searchTracks();
-        }, 'Buscar artista');
-        row.querySelector('.track-info-row small').textContent = 'Artista';
+          loadArtistPage(artist);
+        }, 'Ver recomendaciones');
+        const info = row.querySelector('.track-info-row small');
+        if (info) info.textContent = 'Artista';
         container.appendChild(row);
       });
+
+      const needle = normalizeSearchText(query);
+      const topArtist = artists.find(artist => {
+        const name = normalizeSearchText(artist.name);
+        return needle.length >= 2 && (name === needle || name.includes(needle) || needle.includes(name));
+      });
+      if (topArtist) {
+        const spotlight = document.createElement('div');
+        spotlight.className = 'artist-spotlight';
+        container.insertBefore(spotlight, container.firstChild);
+        loadArtistRecommendations(topArtist, spotlight, { compact: true });
+      }
     }
   } catch (error) {
     const catalog = await getLocalCatalog();
