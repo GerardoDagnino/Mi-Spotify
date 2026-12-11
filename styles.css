@@ -1670,6 +1670,41 @@ input[type="range"]::-moz-range-thumb {
   font-size: 13px;
 }
 
+.track-playable {
+  cursor: pointer;
+}
+
+.track-playable:focus-visible {
+  outline: 2px solid #1ed760;
+  outline-offset: 2px;
+}
+
+.track.playing,
+.artist-track-card.playing,
+.home-track-card.playing {
+  background: linear-gradient(90deg, rgba(30, 215, 96, 0.3), rgba(30, 215, 96, 0.08));
+  box-shadow: inset 3px 0 0 #1ed760, inset 0 0 0 1px rgba(30, 215, 96, 0.48);
+}
+
+.track.playing:hover,
+.artist-track-card.playing:hover,
+.home-track-card.playing:hover {
+  background: linear-gradient(90deg, rgba(30, 215, 96, 0.38), rgba(30, 215, 96, 0.12));
+}
+
+.track.playing .track-info-row strong,
+.artist-track-card.playing .artist-track-info strong,
+.home-track-card.playing .home-track-info strong {
+  color: #1ed760;
+}
+
+.track.playing .track-index,
+.track.playing .track-duration,
+.artist-track-card.playing .artist-track-rank,
+.artist-track-card.playing .artist-track-duration {
+  color: #8ff0b3;
+}
+
 #player-bar {
   position: fixed;
   bottom: 0;

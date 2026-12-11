@@ -1299,6 +1299,7 @@ function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
       { showRemove: true }
     ));
   });
+  updatePlayingTrackHighlight(currentTrack);
 }
 
 async function loadTracks(playlist) {
@@ -1420,6 +1421,7 @@ async function loadAlbum(album) {
       { showAdd: true, showRemove: true }
     ));
   });
+  updatePlayingTrackHighlight(currentTrack);
 }
 
 function normalizeSearchText(value) {
@@ -1532,6 +1534,31 @@ function createArtistHero(artist, topTracks) {
   return hero;
 }
 
+function makeSurfacePlayable(element, onPlay, label) {
+  element.classList.add('track-playable');
+  element.tabIndex = 0;
+  if (label) element.setAttribute('aria-label', label);
+  const activate = event => {
+    if (event.type === 'keydown') {
+      if (event.target !== element || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+    } else if (event.target.closest('button, a, input, select, textarea, .track-actions')) {
+      return;
+    }
+    onPlay();
+  };
+  element.addEventListener('click', activate);
+  element.addEventListener('keydown', activate);
+  return element;
+}
+
+function updatePlayingTrackHighlight(track) {
+  const uri = trackUriOf(track);
+  document.querySelectorAll('[data-track-uri]').forEach(element => {
+    element.classList.toggle('playing', !!uri && element.dataset.trackUri === uri);
+  });
+}
+
 function createArtistTrackCard(track, rank, topUris, index) {
   const card = document.createElement('article');
   card.className = 'artist-track-card';
@@ -1601,6 +1628,7 @@ function createArtistTrackCard(track, rank, topUris, index) {
   }
   side.append(membership, duration, actions);
   card.append(play, info, side);
+  makeSurfacePlayable(card, () => playUris(topUris, false, index), 'Reproducir ' + (track.name || 'canción'));
   return card;
 }
 
@@ -1795,6 +1823,7 @@ function createHomeTrackCard(track, uris, index) {
   }
   side.append(membership, actions);
   card.append(play, info, side);
+  makeSurfacePlayable(card, () => playUris(uris, false, index), 'Reproducir ' + (track.name || 'canción'));
   return card;
 }
 
@@ -1910,6 +1939,7 @@ function fillHomeRecent(body, recentItems) {
     return;
   }
   body.appendChild(createHomeTrackGrid(tracks));
+  updatePlayingTrackHighlight(currentTrack);
 }
 
 function fillHomeStations(body, topArtists) {
@@ -2041,6 +2071,7 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token) {
     rendered = true;
   }
   if (!rendered) showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
+  updatePlayingTrackHighlight(currentTrack);
 }
 
 async function loadHome() {
@@ -2273,6 +2304,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
     error.textContent = 'No se pudieron cargar las recomendaciones de este artista.';
     target.appendChild(error);
   }
+  updatePlayingTrackHighlight(currentTrack);
 }
 
 async function loadArtistPage(artist) {
@@ -2371,6 +2403,7 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
   }
 
   row.append(number, artButton, info, membership, duration, actions);
+  makeSurfacePlayable(row, onPlay, actionLabel + ' ' + (track.name || ''));
   return row;
 }
 
@@ -2470,6 +2503,7 @@ async function searchTracks() {
         loadArtistRecommendations(topArtist, spotlight, { compact: true });
       }
     }
+    updatePlayingTrackHighlight(currentTrack);
   } catch (error) {
     const catalog = await getLocalCatalog();
     const found = [];
@@ -2504,6 +2538,7 @@ async function searchTracks() {
         { showRemove: true }
       ));
     });
+    updatePlayingTrackHighlight(currentTrack);
   }
 }
 
@@ -2519,6 +2554,7 @@ async function playUris(uris, quiet = false, startIndex = 0) {
       method: 'PUT',
       body: JSON.stringify(body)
     });
+    updatePlayingTrackHighlight({ uri: uris[startIndex] || uris[0] });
     return true;
   } catch (error) {
     if (!quiet) {
@@ -2602,6 +2638,7 @@ async function playContext(contextUri, trackUri) {
       method: 'PUT',
       body: JSON.stringify(body)
     });
+    if (trackUri) updatePlayingTrackHighlight({ uri: trackUri });
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
@@ -2697,6 +2734,7 @@ function updateMediaSession(track, state) {
   currentPosition = state.position || 0;
   currentDuration = state.duration || 0;
   recordRecentTrack(track);
+  updatePlayingTrackHighlight(track);
   updatePlayerArt(track);
   if (!('mediaSession' in navigator)) return;
   if ('MediaMetadata' in window) {
@@ -3046,6 +3084,7 @@ function setupPlayer() {
   player.addListener('player_state_changed', state => {
     if (!state || !state.track_window || !state.track_window.current_track) {
       playerHasState = false;
+      updatePlayingTrackHighlight(null);
       return;
     }
     playerHasState = true;
