@@ -1279,14 +1279,12 @@ async function loadAllPlaylistItems(playlistId, container) {
   return all;
 }
 
-function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
-  // Usar el filtro global o 'all' por defecto
-  const filter = window.playlistFilter || 'all';
+function renderPlaylistTracks(rows, container, playlist, filter = 'all', retryMessage = '') {
   let tracks = rows.map(row => asTrack(row.item) || asTrack(row.track)).filter(Boolean);
   // Aplicar filtro de "últimas"
-  if (filter === 'last10') {
+  if (window.playlistFilter === 'last10') {
     tracks = tracks.slice(-10);
-  } else if (filter === 'last20') {
+  } else if (window.playlistFilter === 'last20') {
     tracks = tracks.slice(-20);
   }
   // else 'all' -> mostrar todas
@@ -1319,17 +1317,6 @@ async function loadTracks(playlist) {
   recordRecentPlaylist(playlist);
   setHomeActive(false);
   activatePlaylistCard(playlist.id);
-  // Mostrar barra de filtro y configurar eventos
-  document.getElementById('playlist-filter-bar').style.display = 'block';
-  window.playlistFilter = 'all';
-  const filterSelect = document.getElementById('playlist-filter');
-  if (filterSelect) {
-    filterSelect.value = 'all';
-    filterSelect.addEventListener('change', () => {
-      window.playlistFilter = filterSelect.value;
-      localStorage.setItem('playlistFilter_' + playlist.id, window.playlistFilter);
-    });
-  }
   document.getElementById('playlist-title').textContent = playlist.name;
   const container = document.getElementById('tracks');
   const cached = cacheGet('spotify_tracks_' + playlist.id, []);
@@ -1342,7 +1329,6 @@ async function loadTracks(playlist) {
   try {
     const rows = await loadAllPlaylistItems(playlist.id, container);
     cacheSet('spotify_tracks_' + playlist.id, rows);
-    window.lastPlaylistRows = rows;
     renderPlaylistTracks(rows, container, playlist);
   } catch (error) {
     const partialRows = error.rows || [];
