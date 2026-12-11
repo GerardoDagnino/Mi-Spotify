@@ -1021,20 +1021,6 @@ button.ghost:hover {
   opacity: 1;
 }
 
-.artist-track-rank {
-  position: absolute;
-  left: 4px;
-  bottom: 4px;
-  min-width: 18px;
-  padding: 1px 4px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.7);
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 800;
-  text-align: center;
-}
-
 .artist-track-info {
   min-width: 0;
   flex: 1;
@@ -1700,7 +1686,6 @@ input[type="range"]::-moz-range-thumb {
 
 .track.playing .track-index,
 .track.playing .track-duration,
-.artist-track-card.playing .artist-track-rank,
 .artist-track-card.playing .artist-track-duration {
   color: #8ff0b3;
 }
