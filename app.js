@@ -1911,6 +1911,59 @@ async function searchArtistTracks(artist, market, limit) {
   return [];
 }
 
+async function enrichEmbedTracks(tracks, market) {
+  const ids = tracks.map(track => {
+    const parts = String(track.uri || '').split(':');
+    return parts.length === 3 ? parts[2] : '';
+  }).filter(Boolean);
+  if (!ids.length) return tracks;
+  try {
+    const suffix = market ? '&market=' + encodeURIComponent(market) : '';
+    const data = await api('/v1/tracks?ids=' + ids.map(encodeURIComponent).join(',') + suffix);
+    const byId = new Map();
+    (data && Array.isArray(data.tracks) ? data.tracks : []).forEach(track => {
+      if (track && track.id) byId.set(track.id, track);
+    });
+    return tracks.map(track => {
+      const id = String(track.uri || '').split(':')[2];
+      return byId.get(id) || track;
+    });
+  } catch (error) {
+    return tracks;
+  }
+}
+
+const artistEmbedTracksCache = new Map();
+
+function loadEmbedArtistTracks(artist, market) {
+  if (!artist || !artist.id) return Promise.resolve([]);
+  const key = artist.id + '|' + String(market || '').toUpperCase();
+  let pending = artistEmbedTracksCache.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const response = await fetchWithTimeout(getProxyUrl() + '/artist-top?id=' + encodeURIComponent(artist.id), {}, 12000);
+      if (!response.ok) throw new Error('Embed HTTP ' + response.status);
+      const data = await response.json();
+      const items = data && Array.isArray(data.tracks) ? data.tracks : [];
+      const tracks = items.filter(item => item && /^spotify:track:/.test(item.uri || '')).map(item => ({
+        uri: item.uri,
+        name: item.name || 'Sin título',
+        duration_ms: Number(item.duration_ms) || 0,
+        popularity: 0,
+        artists: [{ name: item.artist || artist.name || '' }],
+        album: null
+      }));
+      if (!tracks.length) return [];
+      return enrichEmbedTracks(tracks, market);
+    })().catch(() => {
+      artistEmbedTracksCache.delete(key);
+      return [];
+    });
+    artistEmbedTracksCache.set(key, pending);
+  }
+  return pending;
+}
+
 async function searchAlbumTracks(artist, album, market) {
   const artistName = String(artist.name || '').trim();
   const albumName = String(album && album.name || '').trim();
@@ -1969,6 +2022,40 @@ async function loadArtistAlbumTracks(artist, market, limit, albums) {
   }
 }
 
+async function searchArtistAlbums(artist, market, limit = 10) {
+  const name = String(artist.name || '').trim();
+  if (!name) return [];
+  const needle = normalizeSearchText(name);
+  const queries = ['artist:"' + name.replace(/"/g, '') + '"', name];
+  for (const query of queries) {
+    const found = [];
+    const seen = new Set();
+    for (let offset = 0; offset < limit; offset += 10) {
+      try {
+        const suffix = market ? '&market=' + encodeURIComponent(market) : '';
+        const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=album&limit=10&offset=' + offset + suffix);
+        const items = data && data.albums && Array.isArray(data.albums.items) ? data.albums.items : [];
+        items.forEach(album => {
+          if (!album || !album.id || seen.has(album.id)) return;
+          const matches = (album.artists || []).some(item => {
+            if (item.id && item.id === artist.id) return true;
+            const itemName = normalizeSearchText(item.name);
+            return itemName && (itemName === needle || itemName.includes(needle) || needle.includes(itemName));
+          });
+          if (!matches) return;
+          seen.add(album.id);
+          found.push(album);
+        });
+        if (items.length < 10 || found.length >= limit) break;
+      } catch (error) {
+        break;
+      }
+    }
+    if (found.length) return found.slice(0, limit);
+  }
+  return [];
+}
+
 async function fetchArtistAlbumPages(artist, market, groups, max, albums, seen) {
   const suffix = market ? '&market=' + encodeURIComponent(market) : '';
   for (let offset = 0; offset < max; offset += 10) {
@@ -1993,6 +2080,14 @@ async function fetchArtistAlbums(artist, market) {
   await fetchArtistAlbumPages(artist, market, 'album,single,compilation', 12, albums, seen);
   if (albums.length < 6) {
     await fetchArtistAlbumPages(artist, market, 'appears_on', 12, albums, seen);
+  }
+  if (albums.length < 6) {
+    const searched = await searchArtistAlbums(artist, market, 10);
+    searched.forEach(album => {
+      if (!album || !album.id || seen.has(album.id)) return;
+      seen.add(album.id);
+      albums.push(album);
+    });
   }
   return albums.slice(0, 12);
 }
@@ -2025,6 +2120,10 @@ async function loadArtistTopTracks(artist, market, limit = 10) {
       if (isForbidden(error) || /404|not found/i.test(error.message || '')) artistTopTracksUnavailable = true;
     }
   }
+
+  const embedded = await loadEmbedArtistTracks(artist, market);
+  topTracks = mergeArtistTrackLists(limit, topTracks, embedded);
+  if (topTracks.length >= limit) return topTracks;
 
   const searched = await searchArtistTracks(artist, market, limit);
   let merged = mergeArtistTrackLists(limit, topTracks, searched);
@@ -2406,7 +2505,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
 
   const market = (currentUser && currentUser.country) || 'US';
   const desiredTracks = compact ? 10 : 15;
-  const desiredAlbums = 6;
+  const desiredAlbums = 5;
   const results = await Promise.allSettled([
     api('/v1/artists/' + encodeURIComponent(artist.id)),
     loadArtistTopTracks(artist, market, desiredTracks),
@@ -2449,7 +2548,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   if (recommendedAlbums.length) {
     target.appendChild(createArtistBlock(
       'Álbumes recomendados',
-      recommendedAlbums.length + ' disponibles',
+      Math.min(recommendedAlbums.length, desiredAlbums) + ' álbumes',
       createAlbumGrid(recommendedAlbums, desiredAlbums)
     ));
   }
@@ -2461,7 +2560,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
       const liveTitle = document.createElement('h4');
       liveTitle.className = 'artist-live-title';
       liveTitle.textContent = 'Álbumes en vivo';
-      content.append(liveTitle, createAlbumGrid(liveAlbums, 6));
+      content.append(liveTitle, createAlbumGrid(liveAlbums, 5));
     }
     const concertTitle = document.createElement('h4');
     concertTitle.className = 'artist-live-title';

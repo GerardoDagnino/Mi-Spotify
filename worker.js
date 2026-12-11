@@ -55,6 +55,9 @@ async function handle(request) {
   if (request.method === 'POST' && (path === '/proxy' || path.endsWith('/proxy'))) {
     return handleSimplePost(request);
   }
+  if (request.method === 'GET' && (path === '/artist-top' || path.endsWith('/artist-top'))) {
+    return handleArtistTop(url);
+  }
 
   const target = url.searchParams.get('url');
   if (!target || !target.startsWith('https://api.spotify.com/')) {
@@ -79,6 +82,57 @@ async function handle(request) {
   }
 
   return relay(response);
+}
+
+async function handleArtistTop(url) {
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!/^[A-Za-z0-9]+$/.test(id)) {
+    return json({ error: { message: 'ID de artista inválido.' } }, 400);
+  }
+
+  let response;
+  try {
+    response = await fetch('https://open.spotify.com/embed/artist/' + encodeURIComponent(id), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9'
+      },
+      cf: { cacheTtl: 300, cacheEverything: true }
+    });
+  } catch (error) {
+    return json({ error: { message: 'No se pudo abrir el embed de Spotify: ' + error.message } }, 502);
+  }
+
+  if (!response.ok) {
+    return json({ error: { message: 'Embed de Spotify respondió HTTP ' + response.status } }, response.status);
+  }
+
+  const html = await response.text();
+  const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!match) {
+    return json({ error: { message: 'El embed no trajo datos de canciones.' } }, 502);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(match[1]);
+  } catch (error) {
+    return json({ error: { message: 'No se pudo leer el embed de Spotify.' } }, 502);
+  }
+
+  const entity = data && data.props && data.props.pageProps
+    && data.props.pageProps.state && data.props.pageProps.state.data
+    && data.props.pageProps.state.data.entity;
+  const tracks = entity && Array.isArray(entity.trackList)
+    ? entity.trackList.filter(item => item && /^spotify:track:/.test(item.uri || '')).map(item => ({
+      uri: item.uri,
+      name: item.title || 'Sin título',
+      artist: item.subtitle || entity.name || '',
+      duration_ms: Number(item.duration) || 0
+    }))
+    : [];
+
+  return json({ artist: entity && entity.name || '', tracks: tracks });
 }
 
 async function handleEcho(request) {
