@@ -6,12 +6,18 @@
   <title>Spotify</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=18" />
 </head>
 <body>
   <header>
     <div class="brand">
-      <span class="brand-mark">S</span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M9 18V6.5l9-2V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          <ellipse cx="6.5" cy="18.5" rx="2.5" ry="2" fill="currentColor" />
+          <ellipse cx="15.5" cy="15.5" rx="2.5" ry="2" fill="currentColor" />
+        </svg>
+      </span>
       <h1>Spotify</h1>
     </div>
     <div id="user-area"></div>
@@ -59,7 +65,7 @@
           <span>Inicio</span>
         </button>
         <div class="panel-title">
-          <h2>Tu biblioteca</h2>
+          <h2>Playlist</h2>
           <div class="panel-actions">
             <button id="create-playlist-btn" class="small ghost" title="Crear una playlist nueva">Crear</button>
             <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
