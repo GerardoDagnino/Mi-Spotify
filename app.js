@@ -2978,10 +2978,29 @@ function setDeviceInfo(message) {
   document.getElementById('device-info').textContent = message;
 }
 
-function runPlayerAction(action) {
-  if (!player || !deviceId || !playerHasState) {
+async function runPlayerAction(action) {
+  if (!player || !deviceId) {
     setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
     return;
+  }
+  if (!playerHasState) {
+    try {
+      const state = await player.getCurrentState();
+      if (!state || !state.track_window || !state.track_window.current_track) {
+        setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
+        return;
+      }
+      playerHasState = true;
+      currentTrack = state.track_window.current_track;
+      currentPaused = !!state.paused;
+      currentPosition = state.position || 0;
+      currentDuration = state.duration || 0;
+      updatePlaybackButtons();
+      renderMiniPlayer();
+    } catch (error) {
+      setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
+      return;
+    }
   }
   try {
     const result = action();
