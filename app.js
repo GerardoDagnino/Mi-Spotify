@@ -32,6 +32,8 @@ const OWNER_KEY = 'mi_spotify_owner';
 const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
 const RECENT_PLAYLISTS_KEY = 'spotify_recent_playlists';
 const RECENT_TRACKS_KEY = 'spotify_recent_tracks';
+const NO_IMAGE_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%22160%22 viewBox=%220 0 160 160%22%3E%3Crect width=%22160%22 height=%22160%22 fill=%22%23121212%22/%3E%3Ccircle cx=%2280%22 cy=%2280%22 r=%2230%22 fill=%22%231ed760%22/%3E%3C/svg%3E';
+const apiGetCache = new Map();
 
 function isOwnerBrowser() {
   return localStorage.getItem(OWNER_KEY) === OWNER_EMAIL;
@@ -148,7 +150,7 @@ function fetchWithTimeout(url, init = {}, timeout = 15000) {
 }
 
 function retryDelay(attempt) {
-  return Math.min(600 * Math.pow(2, attempt), 4000) + Math.floor(Math.random() * 350);
+  return Math.min(800 * Math.pow(2, attempt), 8000) + Math.floor(Math.random() * 500);
 }
 
 function retryAfterMs(response) {
@@ -157,7 +159,7 @@ function retryAfterMs(response) {
   if (!value) return 0;
   const seconds = Number(value);
   if (!Number.isFinite(seconds)) return 0;
-  return Math.min(Math.max(seconds * 1000, 0), 5000);
+  return Math.min(Math.max(seconds * 1000, 0), 30000);
 }
 
 function isTransientStatus(status) {
@@ -1018,6 +1020,17 @@ async function api(path, options = {}) {
   const url = path === '/v1' || path.startsWith('/v1/')
     ? 'https://api.spotify.com' + path
     : 'https://api.spotify.com/v1' + path;
+
+  if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+    const cached = apiGetCache.get(url);
+    if (cached !== undefined) {
+      debug.status = 'HTTP 200 (caché)';
+      debug.ms = Date.now() - started;
+      lastApiDebug = debug;
+      return cached;
+    }
+  }
+
   const directInit = {
     ...options,
     headers: {
@@ -1050,10 +1063,14 @@ async function api(path, options = {}) {
         lastResponse = response;
         debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
         if (response.ok && (isJsonResponse(response) || response.status === 204)) {
+          const result = parseApiResponse(response, path);
+          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+            apiGetCache.set(url, result);
+          }
           debug.status = 'HTTP ' + response.status;
           debug.ms = Date.now() - started;
           lastApiDebug = debug;
-          return parseApiResponse(response, path);
+          return result;
         }
         if (!isJsonResponse(response)) setDirectApiBlocked(true);
       } catch (error) {
@@ -1069,10 +1086,14 @@ async function api(path, options = {}) {
         lastResponse = response;
         debug.worker = 'HTTP ' + response.status;
         if (response.ok || response.status === 204) {
+          const result = parseApiResponse(response, path);
+          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+            apiGetCache.set(url, result);
+          }
           debug.status = 'HTTP ' + response.status;
           debug.ms = Date.now() - started;
           lastApiDebug = debug;
-          return parseApiResponse(response, path);
+          return result;
         }
         if (!isTransientStatus(response.status)) {
           debug.status = 'HTTP ' + response.status;
@@ -1090,10 +1111,14 @@ async function api(path, options = {}) {
         try {
           const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
           if (legacy.ok || isJsonResponse(legacy)) {
+            const result = parseApiResponse(legacy, path);
+            if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+              apiGetCache.set(url, result);
+            }
             debug.worker = 'legado HTTP ' + legacy.status;
             debug.ms = Date.now() - started;
             lastApiDebug = debug;
-            return parseApiResponse(legacy, path);
+            return result;
           }
         } catch (error) {
           lastError = error;
@@ -1569,9 +1594,9 @@ function createArtistTrackCard(track, topUris, index) {
   play.className = 'artist-track-play';
   play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canción'));
   const art = document.createElement('img');
-  const image = pickImage((track.album && track.album.images) || [], 160);
+  const image = pickImage((track.album && track.album.images) || [], 160) || NO_IMAGE_PLACEHOLDER;
   art.alt = '';
-  if (image) art.src = image; else art.hidden = true;
+  art.src = image;
   play.appendChild(art);
   play.addEventListener('click', () => playUris(topUris, false, index));
 
@@ -1763,13 +1788,11 @@ function createHomeTrackCard(track, uris, index) {
   play.type = 'button';
   play.className = 'home-track-art';
   play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canción'));
-  const image = pickImage((track.album && track.album.images) || [], 160);
-  if (image) {
-    const art = document.createElement('img');
-    art.alt = '';
-    art.src = image;
-    play.appendChild(art);
-  }
+  const image = pickImage((track.album && track.album.images) || [], 160) || NO_IMAGE_PLACEHOLDER;
+  const art = document.createElement('img');
+  art.alt = '';
+  art.src = image;
+  play.appendChild(art);
   const mark = document.createElement('span');
   mark.className = 'home-track-mark';
   mark.textContent = '▶';
@@ -2619,7 +2642,7 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
   art.className = 'track-art';
   art.alt = '';
   const images = (track.album && track.album.images) || track.images || [];
-  if (images.length) art.src = images[images.length - 1].url;
+  art.src = images.length ? images[images.length - 1].url : NO_IMAGE_PLACEHOLDER;
 
   const overlay = document.createElement('span');
   overlay.className = 'track-play-overlay';
