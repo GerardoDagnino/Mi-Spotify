@@ -76,6 +76,35 @@ function setRateLimited(response) {
   rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + waitMs);
 }
 
+// Caché persistente (localStorage) de respuestas GET para no re-pedir datos de
+// exploración y poder mostrar datos guardados cuando Spotify responde 429.
+const API_CACHE_KEY = 'spotify_api_cache_v1';
+const API_CACHE_TTL = 6 * 60 * 60 * 1000;
+const API_CACHE_MAX = 80;
+let apiPersistCache = null;
+
+function getApiPersistCache() {
+  if (!apiPersistCache) apiPersistCache = cacheGet(API_CACHE_KEY, {});
+  return apiPersistCache;
+}
+
+function readApiCacheEntry(url) {
+  const store = getApiPersistCache();
+  const entry = store[url];
+  return entry && entry.data !== undefined ? entry : null;
+}
+
+function writeApiCacheEntry(url, data) {
+  const store = getApiPersistCache();
+  store[url] = { ts: Date.now(), data: data };
+  const keys = Object.keys(store);
+  if (keys.length > API_CACHE_MAX) {
+    keys.sort((a, b) => (store[a].ts || 0) - (store[b].ts || 0));
+    for (let i = 0; i < keys.length - API_CACHE_MAX; i += 1) delete store[keys[i]];
+  }
+  cacheSet(API_CACHE_KEY, store);
+}
+
 function isOwnerBrowser() {
   return localStorage.getItem(OWNER_KEY) === OWNER_EMAIL;
 }
@@ -1079,6 +1108,20 @@ async function api(path, options = {}) {
       };
       return cached;
     }
+    const persisted = readApiCacheEntry(url);
+    if (persisted && Date.now() - persisted.ts < API_CACHE_TTL) {
+      apiGetCache.set(url, persisted.data);
+      lastApiDebug = {
+        path: path,
+        attempts: 0,
+        direct: '',
+        worker: '',
+        status: 'HTTP 200 (caché disco)',
+        error: '',
+        ms: Date.now() - started
+      };
+      return persisted.data;
+    }
   }
 
   const directInit = {
@@ -1099,6 +1142,20 @@ async function api(path, options = {}) {
     error: '',
     ms: 0
   };
+
+  // Si Spotify nos está limitando (429), no disparamos nada para dejar que la
+  // ventana se recupere. Servimos datos guardados si existen.
+  if (Date.now() < rateLimitedUntil) {
+    if (isGet) {
+      const stale = readApiCacheEntry(url);
+      if (stale) {
+        lastApiDebug = { path: path, attempts: 0, direct: '', worker: '', status: 'caché disco (API limitada)', error: '', ms: Date.now() - started };
+        return stale.data;
+      }
+    }
+    throw new Error('La API de Spotify está limitando las peticiones (429). Espera unos segundos y vuelve a intentar.');
+  }
+
   let lastResponse = null;
   let lastError = null;
   let legacyTried = false;
@@ -1106,8 +1163,9 @@ async function api(path, options = {}) {
   await acquireApiSlot();
   try {
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (Date.now() < rateLimitedUntil) break;
       debug.attempts = attempt + 1;
-      await waitForRateLimit();
+      let rateLimited = false;
 
       if (!directApiBlocked) {
         try {
@@ -1116,7 +1174,10 @@ async function api(path, options = {}) {
           debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
           if (response.ok && (isJsonResponse(response) || response.status === 204)) {
             const result = parseApiResponse(response, path);
-            if (isGet) apiGetCache.set(url, result);
+            if (isGet) {
+              apiGetCache.set(url, result);
+              writeApiCacheEntry(url, result);
+            }
             debug.status = 'HTTP ' + response.status;
             debug.ms = Date.now() - started;
             lastApiDebug = debug;
@@ -1124,6 +1185,7 @@ async function api(path, options = {}) {
           }
           if (response.status === 429) {
             setRateLimited(response);
+            rateLimited = true;
           } else if (!isJsonResponse(response)) {
             setDirectApiBlocked(true);
           }
@@ -1134,14 +1196,17 @@ async function api(path, options = {}) {
         }
       }
 
-      if (proxy) {
+      if (!rateLimited && proxy) {
         try {
           const response = await fetchViaWorkerSimple(proxy, url, token, options);
           lastResponse = response;
           debug.worker = 'HTTP ' + response.status;
           if (response.ok || response.status === 204) {
             const result = parseApiResponse(response, path);
-            if (isGet) apiGetCache.set(url, result);
+            if (isGet) {
+              apiGetCache.set(url, result);
+              writeApiCacheEntry(url, result);
+            }
             debug.status = 'HTTP ' + response.status;
             debug.ms = Date.now() - started;
             lastApiDebug = debug;
@@ -1149,6 +1214,7 @@ async function api(path, options = {}) {
           }
           if (response.status === 429) {
             setRateLimited(response);
+            rateLimited = true;
           } else if (!isTransientStatus(response.status)) {
             debug.status = 'HTTP ' + response.status;
             debug.ms = Date.now() - started;
@@ -1166,7 +1232,10 @@ async function api(path, options = {}) {
             const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
             if (legacy.ok || isJsonResponse(legacy)) {
               const result = parseApiResponse(legacy, path);
-              if (isGet) apiGetCache.set(url, result);
+              if (isGet) {
+                apiGetCache.set(url, result);
+                writeApiCacheEntry(url, result);
+              }
               debug.worker = 'legado HTTP ' + legacy.status;
               debug.ms = Date.now() - started;
               lastApiDebug = debug;
@@ -1178,8 +1247,22 @@ async function api(path, options = {}) {
         }
       }
 
-      if (attempt < 2 && Date.now() >= rateLimitedUntil) {
+      // Con 429 no reintentamos: seguir insistiendo mantiene el bloqueo activo.
+      if (rateLimited) break;
+
+      if (attempt < 2) {
         await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
+      }
+    }
+
+    // Respaldo final: devolver datos guardados aunque estén viejos.
+    if (isGet) {
+      const stale = readApiCacheEntry(url);
+      if (stale) {
+        debug.status = 'caché disco (respaldo)';
+        debug.ms = Date.now() - started;
+        lastApiDebug = debug;
+        return stale.data;
       }
     }
 
@@ -2054,7 +2137,7 @@ async function loadArtistAlbumTracks(artist, market, limit, albums) {
     const suffix = market ? '&market=' + encodeURIComponent(market) : '';
     const list = Array.isArray(albums) ? albums : await loadArtistAlbums(artist, market, 10);
     if (!list.length) return [];
-    const results = await Promise.all(list.slice(0, 5).map(album => (
+    const results = await Promise.all(list.slice(0, 3).map(album => (
       api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=10' + suffix)
         .then(albumTracks => ({ album, albumTracks }))
         .catch(() => null)
@@ -2904,42 +2987,14 @@ function stopTokenRefreshWatchdog() {
 }
 
 function startPlaybackWatchdog() {
-  if (playbackWatchdog) clearInterval(playbackWatchdog);
-  playbackWatchdog = setInterval(async () => {
-    if (!currentTrack || !deviceId || !player || playResumeBlocked) return;
-    try {
-      const state = await player.getCurrentState();
-      if (!state || !state.track_window || !state.track_window.current_track) return;
-      const pos = state.position || 0;
-      // Si la posición no avanza en más de 10 segundos y no estamos pausados por el usuario
-      if (!state.paused && !userPaused) {
-        if (pos === lastPlaybackPosition) {
-          if (!playbackStuckSince) playbackStuckSince = Date.now();
-          else if (Date.now() - playbackStuckSince > 10000) {
-            // Intentar reanudar una sola vez; si falla con 400, bloquear nuevos intentos
-            try {
-              await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
-                method: 'PUT',
-                body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: pos } })
-              });
-              playbackStuckSince = null;
-            } catch (error) {
-              if (error.message && /400|Bad Request/.test(error.message)) {
-                playResumeBlocked = true;
-              }
-              playbackStuckSince = null;
-            }
-          }
-        } else {
-          playbackStuckSince = null;
-          lastPlaybackPosition = pos;
-        }
-      } else {
-        playbackStuckSince = null;
-        lastPlaybackPosition = pos;
-      }
-    } catch (error) {}
-  }, 5000);
+  // Desactivado: el SDK de Spotify gestiona la reproducción por sí solo. El
+  // watchdog anterior lanzaba peticiones 'play' inválidas (usaba milisegundos
+  // como índice de offset) que provocaban errores 400 y cortes de la canción.
+  if (playbackWatchdog) {
+    clearInterval(playbackWatchdog);
+    playbackWatchdog = null;
+  }
+  playbackStuckSince = null;
 }
 
 function stopPlaybackWatchdog() {

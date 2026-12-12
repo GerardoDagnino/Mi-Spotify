@@ -149,28 +149,46 @@ function hasScope(scope) {
   return tokens.scope.split(/\s+/).includes(scope);
 }
 
+let refreshPromise = null;
+
 async function getValidAccessToken() {
   const tokens = getTokens();
   if (!tokens || !tokens.access_token) return null;
   if (Date.now() < tokens.expires_at) return tokens.access_token;
 
-  const body = new URLSearchParams({
-    grant_type: 'refresh_token',
-    refresh_token: tokens.refresh_token,
-    client_id: CLIENT_ID
-  });
-  let response;
+  // Evita renovaciones concurrentes: Spotify rota el refresh_token y dos
+  // peticiones simultáneas harían fallar la segunda (invalid_grant) y cerrarían
+  // la sesión, lo que detendría la reproducción.
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const current = getTokens();
+    if (!current || !current.access_token) return null;
+    if (Date.now() < current.expires_at) return current.access_token;
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: current.refresh_token,
+      client_id: CLIENT_ID
+    });
+    let response;
+    try {
+      response = await requestToken(body);
+    } catch (error) {
+      throw new Error('No se pudo renovar la sesión con Spotify: ' + error.message);
+    }
+    if (!response.ok) {
+      if (response.status === 400 || response.status === 401) logout();
+      return null;
+    }
+    const updated = saveTokens(await response.json());
+    return updated.access_token;
+  })();
+
   try {
-    response = await requestToken(body);
-  } catch (error) {
-    throw new Error('No se pudo renovar la sesión con Spotify: ' + error.message);
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
   }
-  if (!response.ok) {
-    if (response.status === 400 || response.status === 401) logout();
-    return null;
-  }
-  const updated = saveTokens(await response.json());
-  return updated.access_token;
 }
 
 function logout() {
