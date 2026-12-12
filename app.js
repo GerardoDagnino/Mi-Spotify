@@ -1938,34 +1938,8 @@ async function searchArtistTracks(artist, market, limit) {
 const trackEnrichCache = new Map();
 
 async function enrichEmbedTracks(tracks, market) {
-  const ids = tracks.map(track => {
-    const parts = String(track.uri || '').split(':');
-    return parts.length === 3 ? parts[2] : '';
-  }).filter(Boolean);
-  if (!ids.length) return tracks;
-  const toFetch = [];
-  const byId = new Map();
-  ids.forEach(id => {
-    const cached = trackEnrichCache.get(id);
-    if (cached) byId.set(id, cached);
-    else toFetch.push(id);
-  });
-  if (toFetch.length > 0) {
-    try {
-      const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-      const data = await api('/v1/tracks?ids=' + toFetch.map(encodeURIComponent).join(',') + suffix);
-      (data && Array.isArray(data.tracks) ? data.tracks : []).forEach(track => {
-        if (track && track.id) {
-          byId.set(track.id, track);
-          trackEnrichCache.set(track.id, track);
-        }
-      });
-    } catch (error) {}
-  }
-  return tracks.map(track => {
-    const id = String(track.uri || '').split(':')[2];
-    return byId.get(id) || track;
-  });
+  // Sin llamadas a /v1/tracks?ids= para evitar 429. Los tracks del embed ya traen uri, name, artist y duration_ms.
+  return tracks;
 }
 
 const artistEmbedTracksCache = new Map();
