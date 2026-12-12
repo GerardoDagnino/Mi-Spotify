@@ -34,6 +34,8 @@ const RECENT_PLAYLISTS_KEY = 'spotify_recent_playlists';
 const RECENT_TRACKS_KEY = 'spotify_recent_tracks';
 const NO_IMAGE_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%22160%22 viewBox=%220 0 160 160%22%3E%3Crect width=%22160%22 height=%22160%22 fill=%22%23121212%22/%3E%3Ccircle cx=%2280%22 cy=%2280%22 r=%2230%22 fill=%22%231ed760%22/%3E%3C/svg%3E';
 const apiGetCache = new Map();
+const HOME_CACHE_KEY = 'spotify_home_cache';
+const HOME_CACHE_TTL = 30 * 60 * 1000;
 
 function isOwnerBrowser() {
   return localStorage.getItem(OWNER_KEY) === OWNER_EMAIL;
@@ -2435,18 +2437,47 @@ async function loadHome() {
   ]);
   if (token !== homeViewToken || !home.isConnected) return;
 
-  const topArtists = results[0].status === 'fulfilled' && results[0].value ? results[0].value.items || [] : [];
-  const topTracks = results[1].status === 'fulfilled' && results[1].value ? results[1].value.items || [] : [];
-  const recentItems = results[2].status === 'fulfilled' && results[2].value ? results[2].value.items || [] : [];
+  let topArtists = results[0].status === 'fulfilled' && results[0].value ? results[0].value.items || [] : [];
+  let topTracks = results[1].status === 'fulfilled' && results[1].value ? results[1].value.items || [] : [];
+  let recentItems = results[2].status === 'fulfilled' && results[2].value ? results[2].value.items || [] : [];
+
+  // Guardar recomendaciones en caché de sesión para volver sin recargar
+  try {
+    sessionStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+      ts: Date.now(),
+      topArtists,
+      topTracks,
+      recentItems
+    }));
+  } catch (error) {}
 
   const failed = results.filter(result => result.status === 'rejected');
   if (failed.length && failed.some(result => isForbidden(result.reason))) {
     home.insertBefore(createHomeScopeNotice(), mixSection.section);
   } else if (failed.length === results.length) {
-    const notice = document.createElement('div');
-    notice.className = 'offline-notice';
-    notice.textContent = 'No se pudieron cargar las recomendaciones. Se muestran los datos guardados.';
-    home.insertBefore(notice, mixSection.section);
+    const cachedHome = sessionStorage.getItem(HOME_CACHE_KEY);
+    if (cachedHome) {
+      try {
+        const parsed = JSON.parse(cachedHome);
+        if (Date.now() - parsed.ts < HOME_CACHE_TTL) {
+          topArtists = parsed.topArtists || [];
+          topTracks = parsed.topTracks || [];
+          recentItems = parsed.recentItems || [];
+        } else {
+          throw new Error('cache expirada');
+        }
+      } catch (error) {
+        const notice = document.createElement('div');
+        notice.className = 'offline-notice';
+        notice.textContent = 'No se pudieron cargar las recomendaciones. Se muestran los datos guardados.';
+        home.insertBefore(notice, mixSection.section);
+      }
+    } else {
+      const notice = document.createElement('div');
+      notice.className = 'offline-notice';
+      notice.textContent = 'No se pudieron cargar las recomendaciones. Se muestran los datos guardados.';
+      home.insertBefore(notice, mixSection.section);
+    }
   }
 
   fillHomeMixes(mixSection.body, topArtists);
