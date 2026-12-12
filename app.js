@@ -44,6 +44,38 @@ const apiGetCache = new Map();
 const HOME_CACHE_KEY = 'spotify_home_cache';
 const HOME_CACHE_TTL = 30 * 60 * 1000;
 
+// Control global de concurrencia y de rate limit (429) para no saturar la API de Spotify.
+const API_MAX_CONCURRENT = 3;
+let apiActiveCount = 0;
+const apiWaiters = [];
+let rateLimitedUntil = 0;
+
+function acquireApiSlot() {
+  if (apiActiveCount < API_MAX_CONCURRENT) {
+    apiActiveCount += 1;
+    return Promise.resolve();
+  }
+  return new Promise(resolve => apiWaiters.push(resolve));
+}
+
+function releaseApiSlot() {
+  const next = apiWaiters.shift();
+  if (next) next();
+  else apiActiveCount = Math.max(0, apiActiveCount - 1);
+}
+
+async function waitForRateLimit() {
+  while (Date.now() < rateLimitedUntil) {
+    const remaining = rateLimitedUntil - Date.now();
+    await sleep(Math.min(remaining, 2000));
+  }
+}
+
+function setRateLimited(response) {
+  const waitMs = retryAfterMs(response) || 5000;
+  rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + waitMs);
+}
+
 function isOwnerBrowser() {
   return localStorage.getItem(OWNER_KEY) === OWNER_EMAIL;
 }
@@ -1030,13 +1062,21 @@ async function api(path, options = {}) {
   const url = path === '/v1' || path.startsWith('/v1/')
     ? 'https://api.spotify.com' + path
     : 'https://api.spotify.com/v1' + path;
+  const isGet = !options.body || options.method === undefined || options.method.toUpperCase() === 'GET';
+  const started = Date.now();
 
-  if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+  if (isGet) {
     const cached = apiGetCache.get(url);
     if (cached !== undefined) {
-      debug.status = 'HTTP 200 (caché)';
-      debug.ms = Date.now() - started;
-      lastApiDebug = debug;
+      lastApiDebug = {
+        path: path,
+        attempts: 0,
+        direct: '',
+        worker: '',
+        status: 'HTTP 200 (caché)',
+        error: '',
+        ms: Date.now() - started
+      };
       return cached;
     }
   }
@@ -1050,7 +1090,6 @@ async function api(path, options = {}) {
     }
   };
   const proxy = getProxyUrl();
-  const started = Date.now();
   const debug = {
     path: path,
     attempts: 0,
@@ -1064,93 +1103,99 @@ async function api(path, options = {}) {
   let lastError = null;
   let legacyTried = false;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    debug.attempts = attempt + 1;
+  await acquireApiSlot();
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      debug.attempts = attempt + 1;
+      await waitForRateLimit();
 
-    if (!directApiBlocked) {
-      try {
-        const response = await fetchWithTimeout(url, directInit, 8000);
-        lastResponse = response;
-        debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
-        if (response.ok && (isJsonResponse(response) || response.status === 204)) {
-          const result = parseApiResponse(response, path);
-          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
-            apiGetCache.set(url, result);
-          }
-          debug.status = 'HTTP ' + response.status;
-          debug.ms = Date.now() - started;
-          lastApiDebug = debug;
-          return result;
-        }
-        if (!isJsonResponse(response)) setDirectApiBlocked(true);
-      } catch (error) {
-        lastError = error;
-        debug.direct = diagError(error);
-        setDirectApiBlocked(true);
-      }
-    }
-
-    if (proxy) {
-      try {
-        const response = await fetchViaWorkerSimple(proxy, url, token, options);
-        lastResponse = response;
-        debug.worker = 'HTTP ' + response.status;
-        if (response.ok || response.status === 204) {
-          const result = parseApiResponse(response, path);
-          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
-            apiGetCache.set(url, result);
-          }
-          debug.status = 'HTTP ' + response.status;
-          debug.ms = Date.now() - started;
-          lastApiDebug = debug;
-          return result;
-        }
-        if (!isTransientStatus(response.status)) {
-          debug.status = 'HTTP ' + response.status;
-          debug.ms = Date.now() - started;
-          lastApiDebug = debug;
-          return parseApiResponse(response, path);
-        }
-      } catch (error) {
-        lastError = error;
-        debug.worker = diagError(error);
-      }
-
-      if (!legacyTried && lastResponse && (lastResponse.status === 404 || lastResponse.status === 405)) {
-        legacyTried = true;
+      if (!directApiBlocked) {
         try {
-          const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
-          if (legacy.ok || isJsonResponse(legacy)) {
-            const result = parseApiResponse(legacy, path);
-            if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
-              apiGetCache.set(url, result);
-            }
-            debug.worker = 'legado HTTP ' + legacy.status;
+          const response = await fetchWithTimeout(url, directInit, 8000);
+          lastResponse = response;
+          debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
+          if (response.ok && (isJsonResponse(response) || response.status === 204)) {
+            const result = parseApiResponse(response, path);
+            if (isGet) apiGetCache.set(url, result);
+            debug.status = 'HTTP ' + response.status;
             debug.ms = Date.now() - started;
             lastApiDebug = debug;
             return result;
           }
+          if (response.status === 429) {
+            setRateLimited(response);
+          } else if (!isJsonResponse(response)) {
+            setDirectApiBlocked(true);
+          }
         } catch (error) {
           lastError = error;
+          debug.direct = diagError(error);
+          setDirectApiBlocked(true);
         }
+      }
+
+      if (proxy) {
+        try {
+          const response = await fetchViaWorkerSimple(proxy, url, token, options);
+          lastResponse = response;
+          debug.worker = 'HTTP ' + response.status;
+          if (response.ok || response.status === 204) {
+            const result = parseApiResponse(response, path);
+            if (isGet) apiGetCache.set(url, result);
+            debug.status = 'HTTP ' + response.status;
+            debug.ms = Date.now() - started;
+            lastApiDebug = debug;
+            return result;
+          }
+          if (response.status === 429) {
+            setRateLimited(response);
+          } else if (!isTransientStatus(response.status)) {
+            debug.status = 'HTTP ' + response.status;
+            debug.ms = Date.now() - started;
+            lastApiDebug = debug;
+            return parseApiResponse(response, path);
+          }
+        } catch (error) {
+          lastError = error;
+          debug.worker = diagError(error);
+        }
+
+        if (!legacyTried && lastResponse && (lastResponse.status === 404 || lastResponse.status === 405)) {
+          legacyTried = true;
+          try {
+            const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
+            if (legacy.ok || isJsonResponse(legacy)) {
+              const result = parseApiResponse(legacy, path);
+              if (isGet) apiGetCache.set(url, result);
+              debug.worker = 'legado HTTP ' + legacy.status;
+              debug.ms = Date.now() - started;
+              lastApiDebug = debug;
+              return result;
+            }
+          } catch (error) {
+            lastError = error;
+          }
+        }
+      }
+
+      if (attempt < 2 && Date.now() >= rateLimitedUntil) {
+        await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
       }
     }
 
-    if (attempt < 2) {
-      await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
+    debug.ms = Date.now() - started;
+    if (lastResponse) {
+      debug.status = 'HTTP ' + lastResponse.status;
+      debug.error = lastError ? diagError(lastError) : '';
+      lastApiDebug = debug;
+      return parseApiResponse(lastResponse, path);
     }
-  }
-
-  debug.ms = Date.now() - started;
-  if (lastResponse) {
-    debug.status = 'HTTP ' + lastResponse.status;
-    debug.error = lastError ? diagError(lastError) : '';
+    debug.error = lastError ? diagError(lastError) : 'sin respuesta';
     lastApiDebug = debug;
-    return parseApiResponse(lastResponse, path);
+    throw new Error('No se pudo conectar con api.spotify.com (' + debug.error + ').');
+  } finally {
+    releaseApiSlot();
   }
-  debug.error = lastError ? diagError(lastError) : 'sin respuesta';
-  lastApiDebug = debug;
-  throw new Error('No se pudo conectar con api.spotify.com (' + debug.error + ').');
 }
 
 function setHomeActive(active) {
@@ -2090,11 +2135,12 @@ async function fetchArtistAlbums(artist, market) {
     await fetchArtistAlbumPages(artist, market, groups, 10, list, seen);
     return list;
   };
-  const [own, appeared, searched] = await Promise.all([
-    collect('album,single,compilation'),
-    collect('appears_on'),
-    searchArtistAlbums(artist, market, 10)
-  ]);
+  const own = await collect('album,single,compilation');
+  const appeared = await collect('appears_on');
+  let searched = [];
+  if (own.length + appeared.length < 6) {
+    searched = await searchArtistAlbums(artist, market, 10);
+  }
   const albums = [];
   const seen = new Set();
   [own, appeared, searched].forEach(list => {
@@ -2131,20 +2177,17 @@ function loadArtistTopTracks(artist, market, limit = 10) {
   let pending = artistTopTracksCache.get(key);
   if (!pending) {
     pending = (async () => {
-      const [embedded, searched] = await Promise.all([
+      // Embed (worker, límite aparte) + tracks de álbumes (incluyen portada) en paralelo.
+      const [embedded, albums] = await Promise.all([
         loadEmbedArtistTracks(artist, market),
-        searchArtistTracks(artist, market, limit)
+        loadArtistAlbums(artist, market, 10)
       ]);
-      let merged = mergeArtistTrackLists(limit, embedded, searched);
-      if (merged.length >= limit) return merged;
-
-      const albums = await loadArtistAlbums(artist, market, 10);
       const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
-      merged = mergeArtistTrackLists(limit, merged, albumTracks);
+      let merged = mergeArtistTrackLists(limit, albumTracks, embedded);
       if (merged.length >= limit) return merged;
 
-      const albumSearched = await Promise.all(albums.slice(0, 5).map(album => searchAlbumTracks(artist, album, market)));
-      return mergeArtistTrackLists(limit, merged, ...albumSearched);
+      const searched = await searchArtistTracks(artist, market, limit);
+      return mergeArtistTrackLists(limit, merged, searched);
     })().catch(() => []);
     artistTopTracksCache.set(key, pending);
     pending.then(tracks => {
@@ -2267,68 +2310,44 @@ function createHomeSubsection(title, note, content) {
   return block;
 }
 
-async function fillHomeRecommendations(body, topArtists, topTracks, token) {
+function fillHomeRecommendations(body, topArtists, topTracks, recentItems, token) {
   body.innerHTML = '';
-  const loading = document.createElement('p');
-  loading.className = 'home-empty';
-  loading.textContent = 'Preparando recomendaciones…';
-  body.appendChild(loading);
 
-  const artists = topArtists.slice(0, 3).filter(artist => artist && artist.id);
-  if (!artists.length) {
-    showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
-    return;
-  }
-  const market = (currentUser && currentUser.country) || 'US';
-  const [trackResults, albumResults] = await Promise.all([
-    Promise.all(artists.map(artist => loadArtistTopTracks(artist, market))),
-    Promise.all(artists.map(artist => (
-      api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market))
-        .catch(() => null)
-    )))
-  ]);
-  if (token !== homeViewToken || !body.isConnected) return;
-
+  // Recomendaciones a partir de los datos ya cargados (sin llamadas extra a la API).
   const userTopIds = new Set();
   topTracks.forEach(track => {
     if (track && track.id) userTopIds.add('id:' + track.id);
     if (track && track.uri) userTopIds.add('uri:' + track.uri);
   });
 
-  const allTracks = [];
-  const seenTracks = new Set();
-  trackResults.forEach(tracks => {
-    (Array.isArray(tracks) ? tracks : []).forEach(track => {
-      if (!track || !track.uri || seenTracks.has(track.uri)) return;
-      seenTracks.add(track.uri);
-      allTracks.push(track);
-    });
-  });
-  let recommendedTracks = allTracks.filter(track => (
-    !userTopIds.has('id:' + track.id) && !userTopIds.has('uri:' + track.uri)
-  ));
-  if (recommendedTracks.length < 4) recommendedTracks = allTracks;
-  recommendedTracks = recommendedTracks.slice(0, 8);
+  const recentTracks = (recentItems || [])
+    .map(item => item && item.track)
+    .filter(track => track && String(track.uri || '').startsWith('spotify:track:'));
+
+  let pool = recentTracks.filter(track => !userTopIds.has('uri:' + track.uri) && !userTopIds.has('id:' + track.id));
+  if (pool.length < 4) pool = recentTracks.length ? recentTracks : topTracks;
+  const recommendedTracks = mergeHomeTracks(pool, []).slice(0, 8);
 
   const albums = [];
   const seenAlbums = new Set();
-  albumResults.forEach(data => {
-    (data && data.items || []).forEach(album => {
-      if (!album || !album.id || seenAlbums.has(album.id)) return;
+  mergeHomeTracks(topTracks, recentTracks).forEach(track => {
+    const album = track && track.album;
+    if (album && album.id && !seenAlbums.has(album.id)) {
       seenAlbums.add(album.id);
       albums.push(album);
-    });
+    }
   });
-  const sortedAlbums = albums.sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
-  const studioAlbums = sortedAlbums.filter(album => !isLiveAlbum(album));
-  const recommendedAlbums = (studioAlbums.length ? studioAlbums : sortedAlbums).slice(0, 16);
+  const studioAlbums = albums.filter(album => !isLiveAlbum(album));
+  const recommendedAlbums = (studioAlbums.length ? studioAlbums : albums).slice(0, 16);
+
+  if (token !== homeViewToken || !body.isConnected) return;
 
   body.innerHTML = '';
   let rendered = false;
   if (recommendedTracks.length) {
     body.appendChild(createHomeSubsection(
       'Canciones para ti',
-      'Descubrimientos según tus artistas top',
+      'Basado en lo que escuchas',
       createHomeTrackGrid(recommendedTracks)
     ));
     rendered = true;
@@ -2336,7 +2355,7 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token) {
   if (recommendedAlbums.length) {
     body.appendChild(createHomeSubsection(
       'Álbumes para ti',
-      'Novedades de tus artistas',
+      'De los artistas que escuchas',
       createAlbumGrid(recommendedAlbums, 16)
     ));
     rendered = true;
@@ -2481,7 +2500,7 @@ async function loadHome() {
   fillHomeMixes(mixSection.body, topArtists);
   fillHomeRecent(recentSection.body, recentItems);
   fillHomeStations(stationSection.body, topArtists);
-  fillHomeRecommendations(recoSection.body, topArtists, topTracks, token);
+  fillHomeRecommendations(recoSection.body, topArtists, topTracks, recentItems, token);
 }
 
 function createArtistBlock(title, note, content) {
