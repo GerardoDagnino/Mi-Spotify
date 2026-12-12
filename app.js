@@ -2441,20 +2441,25 @@ async function loadHome() {
   let topTracks = results[1].status === 'fulfilled' && results[1].value ? results[1].value.items || [] : [];
   let recentItems = results[2].status === 'fulfilled' && results[2].value ? results[2].value.items || [] : [];
 
-  // Guardar recomendaciones en caché de sesión para volver sin recargar
-  try {
-    sessionStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
-      ts: Date.now(),
-      topArtists,
-      topTracks,
-      recentItems
-    }));
-  } catch (error) {}
+  const hasData = topArtists.length || topTracks.length || recentItems.length;
+
+  // Guardar solo si hay datos reales (evita cachear arrays vacíos)
+  if (hasData) {
+    try {
+      sessionStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+        ts: Date.now(),
+        topArtists,
+        topTracks,
+        recentItems
+      }));
+    } catch (error) {}
+  }
 
   const failed = results.filter(result => result.status === 'rejected');
   if (failed.length && failed.some(result => isForbidden(result.reason))) {
     home.insertBefore(createHomeScopeNotice(), mixSection.section);
-  } else if (failed.length === results.length) {
+  } else if (!hasData) {
+    // Sin datos: intentar cache de sesión antes de mostrar aviso vacío
     const cachedHome = sessionStorage.getItem(HOME_CACHE_KEY);
     if (cachedHome) {
       try {
@@ -2918,12 +2923,11 @@ async function handleTrackRepeat(state) {
   if (repeatState !== 'track' || repeatRestarting) return;
   if (!state || !state.duration) return;
   if (state.duration - state.position > 300) return;
-  const shouldResume = !!state.paused;
   repeatRestarting = true;
   try {
     await player.setVolume(0);
     await player.seek(0);
-    if (shouldResume) await player.togglePlay();
+    await player.play();
     const target = currentVolume;
     let value = 0;
     const timer = setInterval(() => {
