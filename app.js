@@ -15,6 +15,10 @@ let pipNodes = null;
 let pipSeeking = false;
 let playerHasState = false;
 let currentVolume = 0.8;
+let userPaused = false;
+let lastPlaybackPosition = 0;
+let playbackStuckSince = null;
+let playbackWatchdog = null;
 let currentPlaylist = null;
 let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
@@ -862,6 +866,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
+    userPaused = !currentPaused;
     runPlayerAction(() => player.togglePlay());
   });
   document.getElementById('prev-btn').addEventListener('click', () => {
@@ -2873,11 +2878,53 @@ async function searchTracks() {
   }
 }
 
+function startPlaybackWatchdog() {
+  if (playbackWatchdog) clearInterval(playbackWatchdog);
+  playbackWatchdog = setInterval(async () => {
+    if (!currentTrack || !deviceId || !player) return;
+    try {
+      const state = await player.getCurrentState();
+      if (!state || !state.track_window || !state.track_window.current_track) return;
+      const pos = state.position || 0;
+      // Si la posición no avanza en más de 10 segundos y no estamos pausados por el usuario
+      if (!state.paused && !userPaused) {
+        if (pos === lastPlaybackPosition) {
+          if (!playbackStuckSince) playbackStuckSince = Date.now();
+          else if (Date.now() - playbackStuckSince > 10000) {
+            // Reanudar reproducción atrapada
+            await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+              method: 'PUT',
+              body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: pos } })
+            });
+            playbackStuckSince = null;
+          }
+        } else {
+          playbackStuckSince = null;
+          lastPlaybackPosition = pos;
+        }
+      } else {
+        playbackStuckSince = null;
+        lastPlaybackPosition = pos;
+      }
+    } catch (error) {}
+  }, 3000);
+}
+
+function stopPlaybackWatchdog() {
+  if (playbackWatchdog) {
+    clearInterval(playbackWatchdog);
+    playbackWatchdog = null;
+  }
+  playbackStuckSince = null;
+  lastPlaybackPosition = 0;
+}
+
 async function playUris(uris, quiet = false, startIndex = 0) {
   if (!deviceId) {
     if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
+  stopPlaybackWatchdog();
   const body = { uris: uris };
   if (startIndex > 0) body.offset = { position: startIndex };
   try {
@@ -2886,6 +2933,8 @@ async function playUris(uris, quiet = false, startIndex = 0) {
       body: JSON.stringify(body)
     });
     updatePlayingTrackHighlight({ uri: uris[startIndex] || uris[0] });
+    userPaused = false;
+    startPlaybackWatchdog();
     return true;
   } catch (error) {
     if (!quiet) {
@@ -2969,6 +3018,8 @@ async function playContext(contextUri, trackUri) {
       body: JSON.stringify(body)
     });
     if (trackUri) updatePlayingTrackHighlight({ uri: trackUri });
+    userPaused = false;
+    startPlaybackWatchdog();
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
@@ -3442,23 +3493,48 @@ function setupPlayer() {
   player.addListener('player_state_changed', state => {
     if (!state || !state.track_window || !state.track_window.current_track) {
       playerHasState = false;
+      stopPlaybackWatchdog();
       updatePlayingTrackHighlight(null);
       return;
     }
     playerHasState = true;
     const track = state.track_window.current_track;
+    // Nuevo track: reiniciar watchdog
+    if (!currentTrack || track.uri !== currentTrack.uri) {
+      stopPlaybackWatchdog();
+      currentTrack = track;
+      currentPaused = !!state.paused;
+      currentPosition = state.position || 0;
+      currentDuration = state.duration || 0;
+      userPaused = false;
+      lastPlaybackPosition = state.position || 0;
+      playbackStuckSince = null;
+      startPlaybackWatchdog();
+    }
     updateProgress(state.position, state.duration);
     updateMediaSession(track, state);
     updatePlaybackButtons();
     renderMiniPlayer();
     handleTrackRepeat(state);
+    // Detectar pausa automática (no iniciada por el usuario)
+    if (state.paused && !userPaused) {
+      if (!playbackStuckSince) playbackStuckSince = Date.now();
+    } else {
+      playbackStuckSince = null;
+    }
   });
 
   ['initialization_error', 'authentication_error', 'account_error', 'playback_error'].forEach(event => {
     player.addListener(event, error => {
-      if (event === 'playback_error') return;
       playerHasState = false;
+      stopPlaybackWatchdog();
       setDeviceInfo(error.message || event);
+      // Intentar recuperar la reproducción si hay una canción actual
+      if (currentTrack && deviceId) {
+        setTimeout(() => {
+          playUris([currentTrack.uri], false, 0).catch(() => {});
+        }, 1000);
+      }
     });
   });
 
