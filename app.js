@@ -2986,18 +2986,27 @@ async function runPlayerAction(action) {
   if (!playerHasState) {
     try {
       const state = await player.getCurrentState();
-      if (!state || !state.track_window || !state.track_window.current_track) {
+      if (state && state.track_window && state.track_window.current_track) {
+        playerHasState = true;
+        currentTrack = state.track_window.current_track;
+        currentPaused = !!state.paused;
+        currentPosition = state.position || 0;
+        currentDuration = state.duration || 0;
+        updatePlaybackButtons();
+        renderMiniPlayer();
+      } else if (currentTrack) {
+        // La reproducción se detuvo y se perdió el estado: volver a cargar la misma canción
+        await playUris([currentTrack.uri], false, 0);
+        return;
+      } else {
         setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
         return;
       }
-      playerHasState = true;
-      currentTrack = state.track_window.current_track;
-      currentPaused = !!state.paused;
-      currentPosition = state.position || 0;
-      currentDuration = state.duration || 0;
-      updatePlaybackButtons();
-      renderMiniPlayer();
     } catch (error) {
+      if (currentTrack) {
+        await playUris([currentTrack.uri], false, 0);
+        return;
+      }
       setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
       return;
     }
