@@ -20,6 +20,7 @@ let lastPlaybackPosition = 0;
 let playbackStuckSince = null;
 let playbackWatchdog = null;
 let tokenRefreshWatchdog = null;
+let playerHeartbeat = null;
 let currentPlaylist = null;
 let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
@@ -2883,12 +2884,11 @@ function startTokenRefreshWatchdog() {
   if (tokenRefreshWatchdog) clearInterval(tokenRefreshWatchdog);
   tokenRefreshWatchdog = setInterval(async () => {
     try {
-      // Forzar renovación del token si está próximo a caducar (getValidAccessToken está definido en auth.js)
       if (typeof getValidAccessToken === 'function') {
         await getValidAccessToken();
       }
     } catch (error) {}
-  }, 5 * 60 * 1000); // Cada 5 minutos
+  }, 60 * 1000); // Cada 1 minuto
 }
 
 function stopTokenRefreshWatchdog() {
@@ -2935,8 +2935,34 @@ function stopPlaybackWatchdog() {
     clearInterval(playbackWatchdog);
     playbackWatchdog = null;
   }
+  stopPlayerHeartbeat();
   playbackStuckSince = null;
   lastPlaybackPosition = 0;
+}
+
+function startPlayerHeartbeat() {
+  if (playerHeartbeat) clearInterval(playerHeartbeat);
+  playerHeartbeat = setInterval(async () => {
+    if (!deviceId || !player || !currentTrack) return;
+    try {
+      const state = await player.getCurrentState();
+      if (!state || !state.track_window || !state.track_window.current_track) return;
+      // Si Spotify pausó solo y el usuario no pidió pausa, reanudar inmediatamente
+      if (state.paused && !userPaused) {
+        await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+          method: 'PUT',
+          body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: state.position || 0 } })
+        }).catch(() => {});
+      }
+    } catch (error) {}
+  }, 30 * 1000);
+}
+
+function stopPlayerHeartbeat() {
+  if (playerHeartbeat) {
+    clearInterval(playerHeartbeat);
+    playerHeartbeat = null;
+  }
 }
 
 async function playUris(uris, quiet = false, startIndex = 0) {
@@ -2958,6 +2984,7 @@ async function playUris(uris, quiet = false, startIndex = 0) {
     currentPaused = false;
     startPlaybackWatchdog();
     startTokenRefreshWatchdog();
+    startPlayerHeartbeat();
     return true;
   } catch (error) {
     if (!quiet) {
@@ -3047,6 +3074,7 @@ async function playContext(contextUri, trackUri) {
     currentPaused = false;
     startPlaybackWatchdog();
     startTokenRefreshWatchdog();
+    startPlayerHeartbeat();
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
@@ -3516,6 +3544,7 @@ function setupPlayer() {
     playerHasState = false;
     stopPlaybackWatchdog();
     stopTokenRefreshWatchdog();
+    stopPlayerHeartbeat();
     setDeviceInfo('Reproductor desconectado');
   });
 
@@ -3564,6 +3593,7 @@ function setupPlayer() {
       playerHasState = false;
       stopPlaybackWatchdog();
       stopTokenRefreshWatchdog();
+      stopPlayerHeartbeat();
       setDeviceInfo(error.message || event);
       // Intentar recuperar la reproducción si hay una canción actual
       if (currentTrack && deviceId) {
