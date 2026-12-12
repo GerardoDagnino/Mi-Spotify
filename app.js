@@ -19,6 +19,7 @@ let userPaused = false;
 let lastPlaybackPosition = 0;
 let playbackStuckSince = null;
 let playbackWatchdog = null;
+let tokenRefreshWatchdog = null;
 let currentPlaylist = null;
 let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
@@ -2878,6 +2879,25 @@ async function searchTracks() {
   }
 }
 
+function startTokenRefreshWatchdog() {
+  if (tokenRefreshWatchdog) clearInterval(tokenRefreshWatchdog);
+  tokenRefreshWatchdog = setInterval(async () => {
+    try {
+      // Forzar renovación del token si está próximo a caducar (getValidAccessToken está definido en auth.js)
+      if (typeof getValidAccessToken === 'function') {
+        await getValidAccessToken();
+      }
+    } catch (error) {}
+  }, 5 * 60 * 1000); // Cada 5 minutos
+}
+
+function stopTokenRefreshWatchdog() {
+  if (tokenRefreshWatchdog) {
+    clearInterval(tokenRefreshWatchdog);
+    tokenRefreshWatchdog = null;
+  }
+}
+
 function startPlaybackWatchdog() {
   if (playbackWatchdog) clearInterval(playbackWatchdog);
   playbackWatchdog = setInterval(async () => {
@@ -2886,12 +2906,12 @@ function startPlaybackWatchdog() {
       const state = await player.getCurrentState();
       if (!state || !state.track_window || !state.track_window.current_track) return;
       const pos = state.position || 0;
-      // Si la posición no avanza en más de 10 segundos y no estamos pausados por el usuario
+      // Si la posición no avanza en más de 5 segundos y no estamos pausados por el usuario
       if (!state.paused && !userPaused) {
         if (pos === lastPlaybackPosition) {
           if (!playbackStuckSince) playbackStuckSince = Date.now();
-          else if (Date.now() - playbackStuckSince > 10000) {
-            // Reanudar reproducción atrapada
+          else if (Date.now() - playbackStuckSince > 5000) {
+            // Reanudar reproducción atrapada inmediatamente
             await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
               method: 'PUT',
               body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: pos } })
@@ -2907,7 +2927,7 @@ function startPlaybackWatchdog() {
         lastPlaybackPosition = pos;
       }
     } catch (error) {}
-  }, 3000);
+  }, 2000);
 }
 
 function stopPlaybackWatchdog() {
@@ -2925,6 +2945,7 @@ async function playUris(uris, quiet = false, startIndex = 0) {
     return false;
   }
   stopPlaybackWatchdog();
+  stopTokenRefreshWatchdog();
   const body = { uris: uris };
   if (startIndex > 0) body.offset = { position: startIndex };
   try {
@@ -2934,7 +2955,9 @@ async function playUris(uris, quiet = false, startIndex = 0) {
     });
     updatePlayingTrackHighlight({ uri: uris[startIndex] || uris[0] });
     userPaused = false;
+    currentPaused = false;
     startPlaybackWatchdog();
+    startTokenRefreshWatchdog();
     return true;
   } catch (error) {
     if (!quiet) {
@@ -3010,6 +3033,8 @@ async function playContext(contextUri, trackUri) {
     document.getElementById('device-info').textContent = 'El reproductor aún no está listo.';
     return;
   }
+  stopPlaybackWatchdog();
+  stopTokenRefreshWatchdog();
   const body = { context_uri: contextUri };
   if (trackUri) body.offset = { uri: trackUri };
   try {
@@ -3019,7 +3044,9 @@ async function playContext(contextUri, trackUri) {
     });
     if (trackUri) updatePlayingTrackHighlight({ uri: trackUri });
     userPaused = false;
+    currentPaused = false;
     startPlaybackWatchdog();
+    startTokenRefreshWatchdog();
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
@@ -3487,6 +3514,8 @@ function setupPlayer() {
 
   player.addListener('not_ready', () => {
     playerHasState = false;
+    stopPlaybackWatchdog();
+    stopTokenRefreshWatchdog();
     setDeviceInfo('Reproductor desconectado');
   });
 
@@ -3499,9 +3528,10 @@ function setupPlayer() {
     }
     playerHasState = true;
     const track = state.track_window.current_track;
-    // Nuevo track: reiniciar watchdog
+    // Nuevo track: reiniciar watchdogs
     if (!currentTrack || track.uri !== currentTrack.uri) {
       stopPlaybackWatchdog();
+      stopTokenRefreshWatchdog();
       currentTrack = track;
       currentPaused = !!state.paused;
       currentPosition = state.position || 0;
@@ -3510,16 +3540,21 @@ function setupPlayer() {
       lastPlaybackPosition = state.position || 0;
       playbackStuckSince = null;
       startPlaybackWatchdog();
+      startTokenRefreshWatchdog();
     }
     updateProgress(state.position, state.duration);
     updateMediaSession(track, state);
     updatePlaybackButtons();
     renderMiniPlayer();
     handleTrackRepeat(state);
-    // Detectar pausa automática (no iniciada por el usuario)
-    if (state.paused && !userPaused) {
-      if (!playbackStuckSince) playbackStuckSince = Date.now();
-    } else {
+    // Auto-reanudar inmediatamente si Spotify pausó solo (no fue el usuario)
+    if (state.paused && !userPaused && currentTrack && deviceId) {
+      api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+        method: 'PUT',
+        body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: state.position || 0 } })
+      }).catch(() => {});
+      playbackStuckSince = null;
+    } else if (!state.paused) {
       playbackStuckSince = null;
     }
   });
@@ -3528,6 +3563,7 @@ function setupPlayer() {
     player.addListener(event, error => {
       playerHasState = false;
       stopPlaybackWatchdog();
+      stopTokenRefreshWatchdog();
       setDeviceInfo(error.message || event);
       // Intentar recuperar la reproducción si hay una canción actual
       if (currentTrack && deviceId) {
