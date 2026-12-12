@@ -21,6 +21,7 @@ let playbackStuckSince = null;
 let playbackWatchdog = null;
 let tokenRefreshWatchdog = null;
 let playerHeartbeat = null;
+let playResumeBlocked = false;
 let currentPlaylist = null;
 let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
@@ -1934,26 +1935,37 @@ async function searchArtistTracks(artist, market, limit) {
   return [];
 }
 
+const trackEnrichCache = new Map();
+
 async function enrichEmbedTracks(tracks, market) {
   const ids = tracks.map(track => {
     const parts = String(track.uri || '').split(':');
     return parts.length === 3 ? parts[2] : '';
   }).filter(Boolean);
   if (!ids.length) return tracks;
-  try {
-    const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-    const data = await api('/v1/tracks?ids=' + ids.map(encodeURIComponent).join(',') + suffix);
-    const byId = new Map();
-    (data && Array.isArray(data.tracks) ? data.tracks : []).forEach(track => {
-      if (track && track.id) byId.set(track.id, track);
-    });
-    return tracks.map(track => {
-      const id = String(track.uri || '').split(':')[2];
-      return byId.get(id) || track;
-    });
-  } catch (error) {
-    return tracks;
+  const toFetch = [];
+  const byId = new Map();
+  ids.forEach(id => {
+    const cached = trackEnrichCache.get(id);
+    if (cached) byId.set(id, cached);
+    else toFetch.push(id);
+  });
+  if (toFetch.length > 0) {
+    try {
+      const suffix = market ? '&market=' + encodeURIComponent(market) : '';
+      const data = await api('/v1/tracks?ids=' + toFetch.map(encodeURIComponent).join(',') + suffix);
+      (data && Array.isArray(data.tracks) ? data.tracks : []).forEach(track => {
+        if (track && track.id) {
+          byId.set(track.id, track);
+          trackEnrichCache.set(track.id, track);
+        }
+      });
+    } catch (error) {}
   }
+  return tracks.map(track => {
+    const id = String(track.uri || '').split(':')[2];
+    return byId.get(id) || track;
+  });
 }
 
 const artistEmbedTracksCache = new Map();
@@ -2888,7 +2900,7 @@ function startTokenRefreshWatchdog() {
         await getValidAccessToken();
       }
     } catch (error) {}
-  }, 60 * 1000); // Cada 1 minuto
+  }, 5 * 60 * 1000); // Cada 5 minutos
 }
 
 function stopTokenRefreshWatchdog() {
@@ -2901,22 +2913,29 @@ function stopTokenRefreshWatchdog() {
 function startPlaybackWatchdog() {
   if (playbackWatchdog) clearInterval(playbackWatchdog);
   playbackWatchdog = setInterval(async () => {
-    if (!currentTrack || !deviceId || !player) return;
+    if (!currentTrack || !deviceId || !player || playResumeBlocked) return;
     try {
       const state = await player.getCurrentState();
       if (!state || !state.track_window || !state.track_window.current_track) return;
       const pos = state.position || 0;
-      // Si la posición no avanza en más de 5 segundos y no estamos pausados por el usuario
+      // Si la posición no avanza en más de 10 segundos y no estamos pausados por el usuario
       if (!state.paused && !userPaused) {
         if (pos === lastPlaybackPosition) {
           if (!playbackStuckSince) playbackStuckSince = Date.now();
-          else if (Date.now() - playbackStuckSince > 5000) {
-            // Reanudar reproducción atrapada inmediatamente
-            await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
-              method: 'PUT',
-              body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: pos } })
-            });
-            playbackStuckSince = null;
+          else if (Date.now() - playbackStuckSince > 10000) {
+            // Intentar reanudar una sola vez; si falla con 400, bloquear nuevos intentos
+            try {
+              await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+                method: 'PUT',
+                body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: pos } })
+              });
+              playbackStuckSince = null;
+            } catch (error) {
+              if (error.message && /400|Bad Request/.test(error.message)) {
+                playResumeBlocked = true;
+              }
+              playbackStuckSince = null;
+            }
           }
         } else {
           playbackStuckSince = null;
@@ -2927,7 +2946,7 @@ function startPlaybackWatchdog() {
         lastPlaybackPosition = pos;
       }
     } catch (error) {}
-  }, 2000);
+  }, 5000);
 }
 
 function stopPlaybackWatchdog() {
@@ -2935,34 +2954,8 @@ function stopPlaybackWatchdog() {
     clearInterval(playbackWatchdog);
     playbackWatchdog = null;
   }
-  stopPlayerHeartbeat();
   playbackStuckSince = null;
   lastPlaybackPosition = 0;
-}
-
-function startPlayerHeartbeat() {
-  if (playerHeartbeat) clearInterval(playerHeartbeat);
-  playerHeartbeat = setInterval(async () => {
-    if (!deviceId || !player || !currentTrack) return;
-    try {
-      const state = await player.getCurrentState();
-      if (!state || !state.track_window || !state.track_window.current_track) return;
-      // Si Spotify pausó solo y el usuario no pidió pausa, reanudar inmediatamente
-      if (state.paused && !userPaused) {
-        await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
-          method: 'PUT',
-          body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: state.position || 0 } })
-        }).catch(() => {});
-      }
-    } catch (error) {}
-  }, 30 * 1000);
-}
-
-function stopPlayerHeartbeat() {
-  if (playerHeartbeat) {
-    clearInterval(playerHeartbeat);
-    playerHeartbeat = null;
-  }
 }
 
 async function playUris(uris, quiet = false, startIndex = 0) {
@@ -2982,11 +2975,14 @@ async function playUris(uris, quiet = false, startIndex = 0) {
     updatePlayingTrackHighlight({ uri: uris[startIndex] || uris[0] });
     userPaused = false;
     currentPaused = false;
+    playResumeBlocked = false;
     startPlaybackWatchdog();
     startTokenRefreshWatchdog();
-    startPlayerHeartbeat();
     return true;
   } catch (error) {
+    if (error.message && /400|Bad Request/.test(error.message)) {
+      playResumeBlocked = true;
+    }
     if (!quiet) {
       setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
     }
@@ -3072,9 +3068,9 @@ async function playContext(contextUri, trackUri) {
     if (trackUri) updatePlayingTrackHighlight({ uri: trackUri });
     userPaused = false;
     currentPaused = false;
+    playResumeBlocked = false;
     startPlaybackWatchdog();
     startTokenRefreshWatchdog();
-    startPlayerHeartbeat();
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
@@ -3544,7 +3540,6 @@ function setupPlayer() {
     playerHasState = false;
     stopPlaybackWatchdog();
     stopTokenRefreshWatchdog();
-    stopPlayerHeartbeat();
     setDeviceInfo('Reproductor desconectado');
   });
 
@@ -3576,13 +3571,9 @@ function setupPlayer() {
     updatePlaybackButtons();
     renderMiniPlayer();
     handleTrackRepeat(state);
-    // Auto-reanudar inmediatamente si Spotify pausó solo (no fue el usuario)
-    if (state.paused && !userPaused && currentTrack && deviceId) {
-      api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
-        method: 'PUT',
-        body: JSON.stringify({ uris: [currentTrack.uri], offset: { position: state.position || 0 } })
-      }).catch(() => {});
-      playbackStuckSince = null;
+    // Solo marcar como atascado si Spotify pausó solo y el usuario no pidió pausa
+    if (state.paused && !userPaused) {
+      if (!playbackStuckSince) playbackStuckSince = Date.now();
     } else if (!state.paused) {
       playbackStuckSince = null;
     }
@@ -3593,14 +3584,7 @@ function setupPlayer() {
       playerHasState = false;
       stopPlaybackWatchdog();
       stopTokenRefreshWatchdog();
-      stopPlayerHeartbeat();
       setDeviceInfo(error.message || event);
-      // Intentar recuperar la reproducción si hay una canción actual
-      if (currentTrack && deviceId) {
-        setTimeout(() => {
-          playUris([currentTrack.uri], false, 0).catch(() => {});
-        }, 1000);
-      }
     });
   });
 
