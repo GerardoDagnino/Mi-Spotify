@@ -15,13 +15,6 @@ let pipNodes = null;
 let pipSeeking = false;
 let playerHasState = false;
 let currentVolume = 0.8;
-let userPaused = false;
-let lastPlaybackPosition = 0;
-let playbackStuckSince = null;
-let playbackWatchdog = null;
-let tokenRefreshWatchdog = null;
-let playerHeartbeat = null;
-let playResumeBlocked = false;
 let currentPlaylist = null;
 let currentPlaylistTrackIds = new Set();
 let userPlaylists = [];
@@ -43,67 +36,6 @@ const NO_IMAGE_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.o
 const apiGetCache = new Map();
 const HOME_CACHE_KEY = 'spotify_home_cache';
 const HOME_CACHE_TTL = 30 * 60 * 1000;
-
-// Control global de concurrencia y de rate limit (429) para no saturar la API de Spotify.
-const API_MAX_CONCURRENT = 3;
-let apiActiveCount = 0;
-const apiWaiters = [];
-let rateLimitedUntil = 0;
-
-function acquireApiSlot() {
-  if (apiActiveCount < API_MAX_CONCURRENT) {
-    apiActiveCount += 1;
-    return Promise.resolve();
-  }
-  return new Promise(resolve => apiWaiters.push(resolve));
-}
-
-function releaseApiSlot() {
-  const next = apiWaiters.shift();
-  if (next) next();
-  else apiActiveCount = Math.max(0, apiActiveCount - 1);
-}
-
-async function waitForRateLimit() {
-  while (Date.now() < rateLimitedUntil) {
-    const remaining = rateLimitedUntil - Date.now();
-    await sleep(Math.min(remaining, 2000));
-  }
-}
-
-function setRateLimited(response) {
-  const waitMs = retryAfterMs(response) || 5000;
-  rateLimitedUntil = Math.max(rateLimitedUntil, Date.now() + waitMs);
-}
-
-// Caché persistente (localStorage) de respuestas GET para no re-pedir datos de
-// exploración y poder mostrar datos guardados cuando Spotify responde 429.
-const API_CACHE_KEY = 'spotify_api_cache_v1';
-const API_CACHE_TTL = 6 * 60 * 60 * 1000;
-const API_CACHE_MAX = 80;
-let apiPersistCache = null;
-
-function getApiPersistCache() {
-  if (!apiPersistCache) apiPersistCache = cacheGet(API_CACHE_KEY, {});
-  return apiPersistCache;
-}
-
-function readApiCacheEntry(url) {
-  const store = getApiPersistCache();
-  const entry = store[url];
-  return entry && entry.data !== undefined ? entry : null;
-}
-
-function writeApiCacheEntry(url, data) {
-  const store = getApiPersistCache();
-  store[url] = { ts: Date.now(), data: data };
-  const keys = Object.keys(store);
-  if (keys.length > API_CACHE_MAX) {
-    keys.sort((a, b) => (store[a].ts || 0) - (store[b].ts || 0));
-    for (let i = 0; i < keys.length - API_CACHE_MAX; i += 1) delete store[keys[i]];
-  }
-  cacheSet(API_CACHE_KEY, store);
-}
 
 function isOwnerBrowser() {
   return localStorage.getItem(OWNER_KEY) === OWNER_EMAIL;
@@ -930,7 +862,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
-    userPaused = !currentPaused;
     runPlayerAction(() => player.togglePlay());
   });
   document.getElementById('prev-btn').addEventListener('click', () => {
@@ -1091,36 +1022,14 @@ async function api(path, options = {}) {
   const url = path === '/v1' || path.startsWith('/v1/')
     ? 'https://api.spotify.com' + path
     : 'https://api.spotify.com/v1' + path;
-  const isGet = !options.body || options.method === undefined || options.method.toUpperCase() === 'GET';
-  const started = Date.now();
 
-  if (isGet) {
+  if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
     const cached = apiGetCache.get(url);
     if (cached !== undefined) {
-      lastApiDebug = {
-        path: path,
-        attempts: 0,
-        direct: '',
-        worker: '',
-        status: 'HTTP 200 (caché)',
-        error: '',
-        ms: Date.now() - started
-      };
+      debug.status = 'HTTP 200 (caché)';
+      debug.ms = Date.now() - started;
+      lastApiDebug = debug;
       return cached;
-    }
-    const persisted = readApiCacheEntry(url);
-    if (persisted && Date.now() - persisted.ts < API_CACHE_TTL) {
-      apiGetCache.set(url, persisted.data);
-      lastApiDebug = {
-        path: path,
-        attempts: 0,
-        direct: '',
-        worker: '',
-        status: 'HTTP 200 (caché disco)',
-        error: '',
-        ms: Date.now() - started
-      };
-      return persisted.data;
     }
   }
 
@@ -1133,6 +1042,7 @@ async function api(path, options = {}) {
     }
   };
   const proxy = getProxyUrl();
+  const started = Date.now();
   const debug = {
     path: path,
     attempts: 0,
@@ -1142,143 +1052,97 @@ async function api(path, options = {}) {
     error: '',
     ms: 0
   };
-
-  // Si Spotify nos está limitando (429), no disparamos nada para dejar que la
-  // ventana se recupere. Servimos datos guardados si existen.
-  if (Date.now() < rateLimitedUntil) {
-    if (isGet) {
-      const stale = readApiCacheEntry(url);
-      if (stale) {
-        lastApiDebug = { path: path, attempts: 0, direct: '', worker: '', status: 'caché disco (API limitada)', error: '', ms: Date.now() - started };
-        return stale.data;
-      }
-    }
-    throw new Error('La API de Spotify está limitando las peticiones (429). Espera unos segundos y vuelve a intentar.');
-  }
-
   let lastResponse = null;
   let lastError = null;
   let legacyTried = false;
 
-  await acquireApiSlot();
-  try {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      if (Date.now() < rateLimitedUntil) break;
-      debug.attempts = attempt + 1;
-      let rateLimited = false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    debug.attempts = attempt + 1;
 
-      if (!directApiBlocked) {
+    if (!directApiBlocked) {
+      try {
+        const response = await fetchWithTimeout(url, directInit, 8000);
+        lastResponse = response;
+        debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
+        if (response.ok && (isJsonResponse(response) || response.status === 204)) {
+          const result = parseApiResponse(response, path);
+          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+            apiGetCache.set(url, result);
+          }
+          debug.status = 'HTTP ' + response.status;
+          debug.ms = Date.now() - started;
+          lastApiDebug = debug;
+          return result;
+        }
+        if (!isJsonResponse(response)) setDirectApiBlocked(true);
+      } catch (error) {
+        lastError = error;
+        debug.direct = diagError(error);
+        setDirectApiBlocked(true);
+      }
+    }
+
+    if (proxy) {
+      try {
+        const response = await fetchViaWorkerSimple(proxy, url, token, options);
+        lastResponse = response;
+        debug.worker = 'HTTP ' + response.status;
+        if (response.ok || response.status === 204) {
+          const result = parseApiResponse(response, path);
+          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+            apiGetCache.set(url, result);
+          }
+          debug.status = 'HTTP ' + response.status;
+          debug.ms = Date.now() - started;
+          lastApiDebug = debug;
+          return result;
+        }
+        if (!isTransientStatus(response.status)) {
+          debug.status = 'HTTP ' + response.status;
+          debug.ms = Date.now() - started;
+          lastApiDebug = debug;
+          return parseApiResponse(response, path);
+        }
+      } catch (error) {
+        lastError = error;
+        debug.worker = diagError(error);
+      }
+
+      if (!legacyTried && lastResponse && (lastResponse.status === 404 || lastResponse.status === 405)) {
+        legacyTried = true;
         try {
-          const response = await fetchWithTimeout(url, directInit, 8000);
-          lastResponse = response;
-          debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
-          if (response.ok && (isJsonResponse(response) || response.status === 204)) {
-            const result = parseApiResponse(response, path);
-            if (isGet) {
+          const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
+          if (legacy.ok || isJsonResponse(legacy)) {
+            const result = parseApiResponse(legacy, path);
+            if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
               apiGetCache.set(url, result);
-              writeApiCacheEntry(url, result);
             }
-            debug.status = 'HTTP ' + response.status;
+            debug.worker = 'legado HTTP ' + legacy.status;
             debug.ms = Date.now() - started;
             lastApiDebug = debug;
             return result;
           }
-          if (response.status === 429) {
-            setRateLimited(response);
-            rateLimited = true;
-          } else if (!isJsonResponse(response)) {
-            setDirectApiBlocked(true);
-          }
         } catch (error) {
           lastError = error;
-          debug.direct = diagError(error);
-          setDirectApiBlocked(true);
         }
-      }
-
-      if (!rateLimited && proxy) {
-        try {
-          const response = await fetchViaWorkerSimple(proxy, url, token, options);
-          lastResponse = response;
-          debug.worker = 'HTTP ' + response.status;
-          if (response.ok || response.status === 204) {
-            const result = parseApiResponse(response, path);
-            if (isGet) {
-              apiGetCache.set(url, result);
-              writeApiCacheEntry(url, result);
-            }
-            debug.status = 'HTTP ' + response.status;
-            debug.ms = Date.now() - started;
-            lastApiDebug = debug;
-            return result;
-          }
-          if (response.status === 429) {
-            setRateLimited(response);
-            rateLimited = true;
-          } else if (!isTransientStatus(response.status)) {
-            debug.status = 'HTTP ' + response.status;
-            debug.ms = Date.now() - started;
-            lastApiDebug = debug;
-            return parseApiResponse(response, path);
-          }
-        } catch (error) {
-          lastError = error;
-          debug.worker = diagError(error);
-        }
-
-        if (!legacyTried && lastResponse && (lastResponse.status === 404 || lastResponse.status === 405)) {
-          legacyTried = true;
-          try {
-            const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
-            if (legacy.ok || isJsonResponse(legacy)) {
-              const result = parseApiResponse(legacy, path);
-              if (isGet) {
-                apiGetCache.set(url, result);
-                writeApiCacheEntry(url, result);
-              }
-              debug.worker = 'legado HTTP ' + legacy.status;
-              debug.ms = Date.now() - started;
-              lastApiDebug = debug;
-              return result;
-            }
-          } catch (error) {
-            lastError = error;
-          }
-        }
-      }
-
-      // Con 429 no reintentamos: seguir insistiendo mantiene el bloqueo activo.
-      if (rateLimited) break;
-
-      if (attempt < 2) {
-        await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
       }
     }
 
-    // Respaldo final: devolver datos guardados aunque estén viejos.
-    if (isGet) {
-      const stale = readApiCacheEntry(url);
-      if (stale) {
-        debug.status = 'caché disco (respaldo)';
-        debug.ms = Date.now() - started;
-        lastApiDebug = debug;
-        return stale.data;
-      }
+    if (attempt < 2) {
+      await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
     }
-
-    debug.ms = Date.now() - started;
-    if (lastResponse) {
-      debug.status = 'HTTP ' + lastResponse.status;
-      debug.error = lastError ? diagError(lastError) : '';
-      lastApiDebug = debug;
-      return parseApiResponse(lastResponse, path);
-    }
-    debug.error = lastError ? diagError(lastError) : 'sin respuesta';
-    lastApiDebug = debug;
-    throw new Error('No se pudo conectar con api.spotify.com (' + debug.error + ').');
-  } finally {
-    releaseApiSlot();
   }
+
+  debug.ms = Date.now() - started;
+  if (lastResponse) {
+    debug.status = 'HTTP ' + lastResponse.status;
+    debug.error = lastError ? diagError(lastError) : '';
+    lastApiDebug = debug;
+    return parseApiResponse(lastResponse, path);
+  }
+  debug.error = lastError ? diagError(lastError) : 'sin respuesta';
+  lastApiDebug = debug;
+  throw new Error('No se pudo conectar con api.spotify.com (' + debug.error + ').');
 }
 
 function setHomeActive(active) {
@@ -2063,11 +1927,26 @@ async function searchArtistTracks(artist, market, limit) {
   return [];
 }
 
-const trackEnrichCache = new Map();
-
 async function enrichEmbedTracks(tracks, market) {
-  // Sin llamadas a /v1/tracks?ids= para evitar 429. Los tracks del embed ya traen uri, name, artist y duration_ms.
-  return tracks;
+  const ids = tracks.map(track => {
+    const parts = String(track.uri || '').split(':');
+    return parts.length === 3 ? parts[2] : '';
+  }).filter(Boolean);
+  if (!ids.length) return tracks;
+  try {
+    const suffix = market ? '&market=' + encodeURIComponent(market) : '';
+    const data = await api('/v1/tracks?ids=' + ids.map(encodeURIComponent).join(',') + suffix);
+    const byId = new Map();
+    (data && Array.isArray(data.tracks) ? data.tracks : []).forEach(track => {
+      if (track && track.id) byId.set(track.id, track);
+    });
+    return tracks.map(track => {
+      const id = String(track.uri || '').split(':')[2];
+      return byId.get(id) || track;
+    });
+  } catch (error) {
+    return tracks;
+  }
 }
 
 const artistEmbedTracksCache = new Map();
@@ -2137,7 +2016,7 @@ async function loadArtistAlbumTracks(artist, market, limit, albums) {
     const suffix = market ? '&market=' + encodeURIComponent(market) : '';
     const list = Array.isArray(albums) ? albums : await loadArtistAlbums(artist, market, 10);
     if (!list.length) return [];
-    const results = await Promise.all(list.slice(0, 3).map(album => (
+    const results = await Promise.all(list.slice(0, 5).map(album => (
       api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=10' + suffix)
         .then(albumTracks => ({ album, albumTracks }))
         .catch(() => null)
@@ -2218,12 +2097,11 @@ async function fetchArtistAlbums(artist, market) {
     await fetchArtistAlbumPages(artist, market, groups, 10, list, seen);
     return list;
   };
-  const own = await collect('album,single,compilation');
-  const appeared = await collect('appears_on');
-  let searched = [];
-  if (own.length + appeared.length < 6) {
-    searched = await searchArtistAlbums(artist, market, 10);
-  }
+  const [own, appeared, searched] = await Promise.all([
+    collect('album,single,compilation'),
+    collect('appears_on'),
+    searchArtistAlbums(artist, market, 10)
+  ]);
   const albums = [];
   const seen = new Set();
   [own, appeared, searched].forEach(list => {
@@ -2260,17 +2138,20 @@ function loadArtistTopTracks(artist, market, limit = 10) {
   let pending = artistTopTracksCache.get(key);
   if (!pending) {
     pending = (async () => {
-      // Embed (worker, límite aparte) + tracks de álbumes (incluyen portada) en paralelo.
-      const [embedded, albums] = await Promise.all([
+      const [embedded, searched] = await Promise.all([
         loadEmbedArtistTracks(artist, market),
-        loadArtistAlbums(artist, market, 10)
+        searchArtistTracks(artist, market, limit)
       ]);
-      const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
-      let merged = mergeArtistTrackLists(limit, albumTracks, embedded);
+      let merged = mergeArtistTrackLists(limit, embedded, searched);
       if (merged.length >= limit) return merged;
 
-      const searched = await searchArtistTracks(artist, market, limit);
-      return mergeArtistTrackLists(limit, merged, searched);
+      const albums = await loadArtistAlbums(artist, market, 10);
+      const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
+      merged = mergeArtistTrackLists(limit, merged, albumTracks);
+      if (merged.length >= limit) return merged;
+
+      const albumSearched = await Promise.all(albums.slice(0, 5).map(album => searchAlbumTracks(artist, album, market)));
+      return mergeArtistTrackLists(limit, merged, ...albumSearched);
     })().catch(() => []);
     artistTopTracksCache.set(key, pending);
     pending.then(tracks => {
@@ -2393,44 +2274,68 @@ function createHomeSubsection(title, note, content) {
   return block;
 }
 
-function fillHomeRecommendations(body, topArtists, topTracks, recentItems, token) {
+async function fillHomeRecommendations(body, topArtists, topTracks, token) {
   body.innerHTML = '';
+  const loading = document.createElement('p');
+  loading.className = 'home-empty';
+  loading.textContent = 'Preparando recomendaciones…';
+  body.appendChild(loading);
 
-  // Recomendaciones a partir de los datos ya cargados (sin llamadas extra a la API).
+  const artists = topArtists.slice(0, 3).filter(artist => artist && artist.id);
+  if (!artists.length) {
+    showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
+    return;
+  }
+  const market = (currentUser && currentUser.country) || 'US';
+  const [trackResults, albumResults] = await Promise.all([
+    Promise.all(artists.map(artist => loadArtistTopTracks(artist, market))),
+    Promise.all(artists.map(artist => (
+      api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market))
+        .catch(() => null)
+    )))
+  ]);
+  if (token !== homeViewToken || !body.isConnected) return;
+
   const userTopIds = new Set();
   topTracks.forEach(track => {
     if (track && track.id) userTopIds.add('id:' + track.id);
     if (track && track.uri) userTopIds.add('uri:' + track.uri);
   });
 
-  const recentTracks = (recentItems || [])
-    .map(item => item && item.track)
-    .filter(track => track && String(track.uri || '').startsWith('spotify:track:'));
-
-  let pool = recentTracks.filter(track => !userTopIds.has('uri:' + track.uri) && !userTopIds.has('id:' + track.id));
-  if (pool.length < 4) pool = recentTracks.length ? recentTracks : topTracks;
-  const recommendedTracks = mergeHomeTracks(pool, []).slice(0, 8);
+  const allTracks = [];
+  const seenTracks = new Set();
+  trackResults.forEach(tracks => {
+    (Array.isArray(tracks) ? tracks : []).forEach(track => {
+      if (!track || !track.uri || seenTracks.has(track.uri)) return;
+      seenTracks.add(track.uri);
+      allTracks.push(track);
+    });
+  });
+  let recommendedTracks = allTracks.filter(track => (
+    !userTopIds.has('id:' + track.id) && !userTopIds.has('uri:' + track.uri)
+  ));
+  if (recommendedTracks.length < 4) recommendedTracks = allTracks;
+  recommendedTracks = recommendedTracks.slice(0, 8);
 
   const albums = [];
   const seenAlbums = new Set();
-  mergeHomeTracks(topTracks, recentTracks).forEach(track => {
-    const album = track && track.album;
-    if (album && album.id && !seenAlbums.has(album.id)) {
+  albumResults.forEach(data => {
+    (data && data.items || []).forEach(album => {
+      if (!album || !album.id || seenAlbums.has(album.id)) return;
       seenAlbums.add(album.id);
       albums.push(album);
-    }
+    });
   });
-  const studioAlbums = albums.filter(album => !isLiveAlbum(album));
-  const recommendedAlbums = (studioAlbums.length ? studioAlbums : albums).slice(0, 16);
-
-  if (token !== homeViewToken || !body.isConnected) return;
+  const sortedAlbums = albums.sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
+  const studioAlbums = sortedAlbums.filter(album => !isLiveAlbum(album));
+  const recommendedAlbums = (studioAlbums.length ? studioAlbums : sortedAlbums).slice(0, 16);
 
   body.innerHTML = '';
   let rendered = false;
   if (recommendedTracks.length) {
     body.appendChild(createHomeSubsection(
       'Canciones para ti',
-      'Basado en lo que escuchas',
+      'Descubrimientos según tus artistas top',
       createHomeTrackGrid(recommendedTracks)
     ));
     rendered = true;
@@ -2438,7 +2343,7 @@ function fillHomeRecommendations(body, topArtists, topTracks, recentItems, token
   if (recommendedAlbums.length) {
     body.appendChild(createHomeSubsection(
       'Álbumes para ti',
-      'De los artistas que escuchas',
+      'Novedades de tus artistas',
       createAlbumGrid(recommendedAlbums, 16)
     ));
     rendered = true;
@@ -2536,25 +2441,20 @@ async function loadHome() {
   let topTracks = results[1].status === 'fulfilled' && results[1].value ? results[1].value.items || [] : [];
   let recentItems = results[2].status === 'fulfilled' && results[2].value ? results[2].value.items || [] : [];
 
-  const hasData = topArtists.length || topTracks.length || recentItems.length;
-
-  // Guardar solo si hay datos reales (evita cachear arrays vacíos)
-  if (hasData) {
-    try {
-      sessionStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
-        ts: Date.now(),
-        topArtists,
-        topTracks,
-        recentItems
-      }));
-    } catch (error) {}
-  }
+  // Guardar recomendaciones en caché de sesión para volver sin recargar
+  try {
+    sessionStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+      ts: Date.now(),
+      topArtists,
+      topTracks,
+      recentItems
+    }));
+  } catch (error) {}
 
   const failed = results.filter(result => result.status === 'rejected');
   if (failed.length && failed.some(result => isForbidden(result.reason))) {
     home.insertBefore(createHomeScopeNotice(), mixSection.section);
-  } else if (!hasData) {
-    // Sin datos: intentar cache de sesión antes de mostrar aviso vacío
+  } else if (failed.length === results.length) {
     const cachedHome = sessionStorage.getItem(HOME_CACHE_KEY);
     if (cachedHome) {
       try {
@@ -2583,7 +2483,7 @@ async function loadHome() {
   fillHomeMixes(mixSection.body, topArtists);
   fillHomeRecent(recentSection.body, recentItems);
   fillHomeStations(stationSection.body, topArtists);
-  fillHomeRecommendations(recoSection.body, topArtists, topTracks, recentItems, token);
+  fillHomeRecommendations(recoSection.body, topArtists, topTracks, token);
 }
 
 function createArtistBlock(title, note, content) {
@@ -2968,51 +2868,11 @@ async function searchTracks() {
   }
 }
 
-function startTokenRefreshWatchdog() {
-  if (tokenRefreshWatchdog) clearInterval(tokenRefreshWatchdog);
-  tokenRefreshWatchdog = setInterval(async () => {
-    try {
-      if (typeof getValidAccessToken === 'function') {
-        await getValidAccessToken();
-      }
-    } catch (error) {}
-  }, 5 * 60 * 1000); // Cada 5 minutos
-}
-
-function stopTokenRefreshWatchdog() {
-  if (tokenRefreshWatchdog) {
-    clearInterval(tokenRefreshWatchdog);
-    tokenRefreshWatchdog = null;
-  }
-}
-
-function startPlaybackWatchdog() {
-  // Desactivado: el SDK de Spotify gestiona la reproducción por sí solo. El
-  // watchdog anterior lanzaba peticiones 'play' inválidas (usaba milisegundos
-  // como índice de offset) que provocaban errores 400 y cortes de la canción.
-  if (playbackWatchdog) {
-    clearInterval(playbackWatchdog);
-    playbackWatchdog = null;
-  }
-  playbackStuckSince = null;
-}
-
-function stopPlaybackWatchdog() {
-  if (playbackWatchdog) {
-    clearInterval(playbackWatchdog);
-    playbackWatchdog = null;
-  }
-  playbackStuckSince = null;
-  lastPlaybackPosition = 0;
-}
-
 async function playUris(uris, quiet = false, startIndex = 0) {
   if (!deviceId) {
     if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
-  stopPlaybackWatchdog();
-  stopTokenRefreshWatchdog();
   const body = { uris: uris };
   if (startIndex > 0) body.offset = { position: startIndex };
   try {
@@ -3021,16 +2881,8 @@ async function playUris(uris, quiet = false, startIndex = 0) {
       body: JSON.stringify(body)
     });
     updatePlayingTrackHighlight({ uri: uris[startIndex] || uris[0] });
-    userPaused = false;
-    currentPaused = false;
-    playResumeBlocked = false;
-    startPlaybackWatchdog();
-    startTokenRefreshWatchdog();
     return true;
   } catch (error) {
-    if (error.message && /400|Bad Request/.test(error.message)) {
-      playResumeBlocked = true;
-    }
     if (!quiet) {
       setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
     }
@@ -3066,11 +2918,12 @@ async function handleTrackRepeat(state) {
   if (repeatState !== 'track' || repeatRestarting) return;
   if (!state || !state.duration) return;
   if (state.duration - state.position > 300) return;
+  const shouldResume = !!state.paused;
   repeatRestarting = true;
   try {
     await player.setVolume(0);
     await player.seek(0);
-    await player.play();
+    if (shouldResume) await player.togglePlay();
     const target = currentVolume;
     let value = 0;
     const timer = setInterval(() => {
@@ -3104,8 +2957,6 @@ async function playContext(contextUri, trackUri) {
     document.getElementById('device-info').textContent = 'El reproductor aún no está listo.';
     return;
   }
-  stopPlaybackWatchdog();
-  stopTokenRefreshWatchdog();
   const body = { context_uri: contextUri };
   if (trackUri) body.offset = { uri: trackUri };
   try {
@@ -3114,11 +2965,6 @@ async function playContext(contextUri, trackUri) {
       body: JSON.stringify(body)
     });
     if (trackUri) updatePlayingTrackHighlight({ uri: trackUri });
-    userPaused = false;
-    currentPaused = false;
-    playResumeBlocked = false;
-    startPlaybackWatchdog();
-    startTokenRefreshWatchdog();
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
@@ -3128,38 +2974,10 @@ function setDeviceInfo(message) {
   document.getElementById('device-info').textContent = message;
 }
 
-async function runPlayerAction(action) {
-  if (!player || !deviceId) {
+function runPlayerAction(action) {
+  if (!player || !deviceId || !playerHasState) {
     setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
     return;
-  }
-  if (!playerHasState) {
-    try {
-      const state = await player.getCurrentState();
-      if (state && state.track_window && state.track_window.current_track) {
-        playerHasState = true;
-        currentTrack = state.track_window.current_track;
-        currentPaused = !!state.paused;
-        currentPosition = state.position || 0;
-        currentDuration = state.duration || 0;
-        updatePlaybackButtons();
-        renderMiniPlayer();
-      } else if (currentTrack) {
-        // La reproducción se detuvo y se perdió el estado: volver a cargar la misma canción
-        await playUris([currentTrack.uri], false, 0);
-        return;
-      } else {
-        setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
-        return;
-      }
-    } catch (error) {
-      if (currentTrack) {
-        await playUris([currentTrack.uri], false, 0);
-        return;
-      }
-      setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
-      return;
-    }
   }
   try {
     const result = action();
@@ -3586,52 +3404,28 @@ function setupPlayer() {
 
   player.addListener('not_ready', () => {
     playerHasState = false;
-    stopPlaybackWatchdog();
-    stopTokenRefreshWatchdog();
     setDeviceInfo('Reproductor desconectado');
   });
 
   player.addListener('player_state_changed', state => {
     if (!state || !state.track_window || !state.track_window.current_track) {
       playerHasState = false;
-      stopPlaybackWatchdog();
       updatePlayingTrackHighlight(null);
       return;
     }
     playerHasState = true;
     const track = state.track_window.current_track;
-    // Nuevo track: reiniciar watchdogs
-    if (!currentTrack || track.uri !== currentTrack.uri) {
-      stopPlaybackWatchdog();
-      stopTokenRefreshWatchdog();
-      currentTrack = track;
-      currentPaused = !!state.paused;
-      currentPosition = state.position || 0;
-      currentDuration = state.duration || 0;
-      userPaused = false;
-      lastPlaybackPosition = state.position || 0;
-      playbackStuckSince = null;
-      startPlaybackWatchdog();
-      startTokenRefreshWatchdog();
-    }
     updateProgress(state.position, state.duration);
     updateMediaSession(track, state);
     updatePlaybackButtons();
     renderMiniPlayer();
     handleTrackRepeat(state);
-    // Solo marcar como atascado si Spotify pausó solo y el usuario no pidió pausa
-    if (state.paused && !userPaused) {
-      if (!playbackStuckSince) playbackStuckSince = Date.now();
-    } else if (!state.paused) {
-      playbackStuckSince = null;
-    }
   });
 
   ['initialization_error', 'authentication_error', 'account_error', 'playback_error'].forEach(event => {
     player.addListener(event, error => {
+      if (event === 'playback_error') return;
       playerHasState = false;
-      stopPlaybackWatchdog();
-      stopTokenRefreshWatchdog();
       setDeviceInfo(error.message || event);
     });
   });
