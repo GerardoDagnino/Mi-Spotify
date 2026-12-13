@@ -3,6 +3,7 @@ let deviceId = null;
 let currentContext = null;
 let shuffleState = false;
 let shufflePending = null;
+let shuffleApplying = false;
 let repeatState = 'off';
 let seeking = false;
 let repeatRestarting = false;
@@ -868,6 +869,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('login-btn').addEventListener('click', login);
   document.getElementById('play-btn').addEventListener('click', () => {
+    activatePlayerAudio();
     runPlayerAction(() => player.togglePlay());
   });
   document.getElementById('prev-btn').addEventListener('click', () => {
@@ -1064,8 +1066,9 @@ async function api(path, options = {}) {
   let lastResponse = null;
   let lastError = null;
   let legacyTried = false;
+  const maxAttempts = options.attempts || 3;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     debug.attempts = attempt + 1;
 
     if (!directApiBlocked) {
@@ -1137,7 +1140,7 @@ async function api(path, options = {}) {
       }
     }
 
-    if (attempt < 2) {
+    if (attempt < maxAttempts - 1) {
       await sleep(retryAfterMs(lastResponse) || retryDelay(attempt));
     }
   }
@@ -2881,18 +2884,39 @@ async function searchTracks() {
   }
 }
 
-// Devuelve la lista con la canción elegida primero y el resto en orden aleatorio.
+// Chrome necesita que el audio se active dentro de un gesto del usuario; si no,
+// la primera canción puede tardar (o quedar en silencio) por la política de
+// autoplay. Lo llamamos al empezar a reproducir.
+function activatePlayerAudio() {
+  try {
+    if (player && typeof player.activateElement === 'function') player.activateElement();
+  } catch (error) {}
+}
+
 // Activa o desactiva el aleatorio en la reproducción actual. Spotify reordena
-// la cola que está sonando sin reiniciar la canción: al activarlo, la siguiente
-// canción (por botón o al terminar) es aleatoria; al quitarlo, vuelve el orden
-// normal de la lista. Guardamos la promesa para que "siguiente" espere si hace
-// falta, y así nunca suene la secuencial por una carrera.
+// la cola sin reiniciar la canción: al activarlo, la siguiente (por botón o al
+// terminar) es aleatoria; al quitarlo, vuelve el orden normal.
+// Se "fusionan" pulsaciones rápidas: si se pulsa varias veces seguidas, manda el
+// último estado y no se solapan peticiones (evita que quede trabado).
 function applyShuffleState() {
-  const task = api('/v1/me/player/shuffle?state=' + shuffleState, { method: 'PUT' })
-    .catch(() => { setDeviceInfo('No se pudo cambiar el aleatorio.'); });
-  shufflePending = task;
-  task.then(() => { if (shufflePending === task) shufflePending = null; });
-  return task;
+  if (shuffleApplying && shufflePending) return shufflePending;
+  shuffleApplying = true;
+  const run = (async () => {
+    try {
+      while (true) {
+        const want = shuffleState;
+        await api('/v1/me/player/shuffle?state=' + want, { method: 'PUT', attempts: 1 });
+        if (want === shuffleState) break;
+      }
+    } catch (error) {
+      setDeviceInfo('No se pudo cambiar el aleatorio.');
+    } finally {
+      shuffleApplying = false;
+      if (shufflePending === run) shufflePending = null;
+    }
+  })();
+  shufflePending = run;
+  return run;
 }
 
 async function playUris(uris, quiet = false, startIndex = 0) {
@@ -2902,6 +2926,7 @@ async function playUris(uris, quiet = false, startIndex = 0) {
   }
   const list = (Array.isArray(uris) ? uris : []).filter(Boolean);
   if (!list.length) return false;
+  activatePlayerAudio();
   const safeIndex = Math.max(0, Math.min(startIndex, list.length - 1));
   const body = { uris: list };
   if (safeIndex > 0) body.offset = { position: safeIndex };
@@ -2922,19 +2947,20 @@ async function playUris(uris, quiet = false, startIndex = 0) {
   }
 }
 
-async function toggleShuffle() {
+function toggleShuffle() {
   shuffleState = !shuffleState;
   updatePlaybackButtons();
   renderMiniPlayer();
-  await applyShuffleState();
+  // No esperamos aquí: el botón responde al instante y la petición se fusiona.
+  applyShuffleState();
 }
 
-// "Siguiente" con espera mínima: si se acaba de cambiar el aleatorio y Spotify
-// sigue reordenando, se espera ese instante para que suene una canción
-// realmente aleatoria (o en orden normal) y no la secuencial.
+// "Siguiente" con espera acotada: si se acaba de cambiar el aleatorio esperamos
+// un máximo breve para que suene la canción correcta, pero nunca se queda
+// colgado si Spotify tarda o falla ese cambio.
 async function goNext() {
   if (shufflePending) {
-    try { await shufflePending; } catch (error) {}
+    try { await Promise.race([shufflePending, sleep(500)]); } catch (error) {}
   }
   runPlayerActionWithSync(() => player.nextTrack());
 }
@@ -2995,6 +3021,7 @@ async function playContext(contextUri, trackUri) {
     document.getElementById('device-info').textContent = 'El reproductor aún no está listo.';
     return;
   }
+  activatePlayerAudio();
   const body = { context_uri: contextUri };
   if (trackUri) body.offset = { uri: trackUri };
   try {
@@ -3361,7 +3388,7 @@ async function openMiniPlayer() {
     renderMiniPlayer();
   });
   doc.getElementById('pip-prev').addEventListener('click', () => runPlayerActionWithSync(() => player.previousTrack()));
-  doc.getElementById('pip-play').addEventListener('click', () => runPlayerAction(() => player.togglePlay()));
+  doc.getElementById('pip-play').addEventListener('click', () => { activatePlayerAudio(); runPlayerAction(() => player.togglePlay()); });
   doc.getElementById('pip-next').addEventListener('click', () => goNext());
   doc.getElementById('pip-repeat').addEventListener('click', async () => {
     await cycleRepeat();
