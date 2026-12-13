@@ -2,6 +2,8 @@ let player = null;
 let deviceId = null;
 let currentContext = null;
 let shuffleState = false;
+let playbackQueue = null;
+let shufflePending = null;
 let repeatState = 'off';
 let seeking = false;
 let repeatRestarting = false;
@@ -38,7 +40,12 @@ const HOME_CACHE_KEY = 'spotify_home_cache';
 const HOME_CACHE_TTL = 30 * 60 * 1000;
 
 function isOwnerBrowser() {
-  return localStorage.getItem(OWNER_KEY) === OWNER_EMAIL;
+  if (localStorage.getItem(OWNER_KEY) === OWNER_EMAIL) return true;
+  if (currentUser && currentUser.email && currentUser.email.toLowerCase() === OWNER_EMAIL) {
+    try { localStorage.setItem(OWNER_KEY, OWNER_EMAIL); } catch (error) {}
+    return true;
+  }
+  return false;
 }
 
 function getProxyUrl() {
@@ -868,7 +875,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     runPlayerActionWithSync(() => player.previousTrack());
   });
   document.getElementById('next-btn').addEventListener('click', () => {
-    runPlayerActionWithSync(() => player.nextTrack());
+    goNext();
   });
   document.getElementById('shuffle-btn').addEventListener('click', toggleShuffle);
   document.getElementById('repeat-btn').addEventListener('click', cycleRepeat);
@@ -2274,7 +2281,8 @@ function createHomeSubsection(title, note, content) {
   return block;
 }
 
-async function fillHomeRecommendations(body, topArtists, topTracks, token) {
+async function fillHomeRecommendations(body, topArtists, topTracks, token, options = {}) {
+  const offline = !!options.offline;
   body.innerHTML = '';
   const loading = document.createElement('p');
   loading.className = 'home-empty';
@@ -2287,13 +2295,17 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token) {
     return;
   }
   const market = (currentUser && currentUser.country) || 'US';
-  const [trackResults, albumResults] = await Promise.all([
-    Promise.all(artists.map(artist => loadArtistTopTracks(artist, market))),
-    Promise.all(artists.map(artist => (
-      api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market))
-        .catch(() => null)
-    )))
-  ]);
+  // Si estamos mostrando datos guardados (Spotify limitado/sin red), no hacemos
+  // más llamadas: solo mostramos "Artistas para ti" con lo que ya tenemos.
+  const [trackResults, albumResults] = offline
+    ? [[], []]
+    : await Promise.all([
+      Promise.all(artists.map(artist => loadArtistTopTracks(artist, market))),
+      Promise.all(artists.map(artist => (
+        api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market))
+          .catch(() => null)
+      )))
+    ]);
   if (token !== homeViewToken || !body.isConnected) return;
 
   const userTopIds = new Set();
@@ -2441,49 +2453,50 @@ async function loadHome() {
   let topTracks = results[1].status === 'fulfilled' && results[1].value ? results[1].value.items || [] : [];
   let recentItems = results[2].status === 'fulfilled' && results[2].value ? results[2].value.items || [] : [];
 
-  // Guardar recomendaciones en caché de sesión para volver sin recargar
-  try {
-    sessionStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+  const parsedCache = cacheGet(HOME_CACHE_KEY, null);
+  const previousCache = parsedCache && parsedCache.ts && Date.now() - parsedCache.ts < HOME_CACHE_TTL
+    ? parsedCache
+    : null;
+  const gotFreshData = topArtists.length || topTracks.length || recentItems.length;
+  let usingCache = false;
+
+  if (gotFreshData) {
+    // Completamos con la caché previa lo que haya fallado y solo entonces
+    // guardamos, para no borrar una buena caché con arreglos vacíos.
+    if (previousCache) {
+      if (!topArtists.length) topArtists = previousCache.topArtists || [];
+      if (!topTracks.length) topTracks = previousCache.topTracks || [];
+      if (!recentItems.length) recentItems = previousCache.recentItems || [];
+    }
+    cacheSet(HOME_CACHE_KEY, {
       ts: Date.now(),
       topArtists,
       topTracks,
       recentItems
-    }));
-  } catch (error) {}
+    });
+  } else if (previousCache) {
+    topArtists = previousCache.topArtists || [];
+    topTracks = previousCache.topTracks || [];
+    recentItems = previousCache.recentItems || [];
+    usingCache = true;
+  }
 
   const failed = results.filter(result => result.status === 'rejected');
   if (failed.length && failed.some(result => isForbidden(result.reason))) {
     home.insertBefore(createHomeScopeNotice(), mixSection.section);
   } else if (failed.length === results.length) {
-    const cachedHome = sessionStorage.getItem(HOME_CACHE_KEY);
-    if (cachedHome) {
-      try {
-        const parsed = JSON.parse(cachedHome);
-        if (Date.now() - parsed.ts < HOME_CACHE_TTL) {
-          topArtists = parsed.topArtists || [];
-          topTracks = parsed.topTracks || [];
-          recentItems = parsed.recentItems || [];
-        } else {
-          throw new Error('cache expirada');
-        }
-      } catch (error) {
-        const notice = document.createElement('div');
-        notice.className = 'offline-notice';
-        notice.textContent = 'No se pudieron cargar las recomendaciones. Se muestran los datos guardados.';
-        home.insertBefore(notice, mixSection.section);
-      }
-    } else {
-      const notice = document.createElement('div');
-      notice.className = 'offline-notice';
-      notice.textContent = 'No se pudieron cargar las recomendaciones. Se muestran los datos guardados.';
-      home.insertBefore(notice, mixSection.section);
-    }
+    const notice = document.createElement('div');
+    notice.className = 'offline-notice';
+    notice.textContent = usingCache
+      ? 'No se pudieron actualizar las recomendaciones. Se muestran los datos guardados.'
+      : 'No se pudieron cargar las recomendaciones. Revisa tu conexión y pulsa el botón de Inicio otra vez.';
+    home.insertBefore(notice, mixSection.section);
   }
 
   fillHomeMixes(mixSection.body, topArtists);
   fillHomeRecent(recentSection.body, recentItems);
   fillHomeStations(stationSection.body, topArtists);
-  fillHomeRecommendations(recoSection.body, topArtists, topTracks, token);
+  fillHomeRecommendations(recoSection.body, topArtists, topTracks, token, { offline: usingCache });
 }
 
 function createArtistBlock(title, note, content) {
@@ -2558,8 +2571,13 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   const market = (currentUser && currentUser.country) || 'US';
   const desiredTracks = compact ? 10 : 15;
   const desiredAlbums = 5;
+  // Si el objeto artista ya trae imágenes (viene de una búsqueda) no hace falta
+  // pedir /v1/artists/{id}: ahorramos una petición y reducimos el riesgo de 429.
+  const artistPromise = artist.images && artist.images.length
+    ? Promise.resolve(artist)
+    : api('/v1/artists/' + encodeURIComponent(artist.id));
   const results = await Promise.allSettled([
-    api('/v1/artists/' + encodeURIComponent(artist.id)),
+    artistPromise,
     loadArtistTopTracks(artist, market, desiredTracks),
     loadArtistAlbums(artist, market, desiredAlbums)
   ]);
@@ -2842,14 +2860,9 @@ async function searchTracks() {
       }
     }
     container.innerHTML = '';
-    if (isOwnerBrowser()) {
-      showRetryNotice(container, 'Búsqueda en el catálogo guardado: ' + error.message, searchTracks);
-    } else {
-      showRestrictedNotice(container);
-      return;
-    }
+    showRetryNotice(container, 'No se pudo buscar ahora: ' + error.message, searchTracks);
     if (!found.length) {
-      container.appendChild(document.createTextNode('No hay resultados en el catálogo guardado.'));
+      container.appendChild(document.createTextNode('No hay resultados guardados para mostrar.'));
       return;
     }
     container.appendChild(createSection('Canciones guardadas'));
@@ -2868,19 +2881,39 @@ async function searchTracks() {
   }
 }
 
+// Devuelve la lista con la canción elegida primero y el resto en orden aleatorio.
+function shuffleFrom(list, keepIndex) {
+  const keep = list[keepIndex];
+  const rest = list.filter((_, index) => index !== keepIndex);
+  for (let i = rest.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = rest[i];
+    rest[i] = rest[j];
+    rest[j] = tmp;
+  }
+  return keep !== undefined ? [keep, ...rest] : rest;
+}
+
 async function playUris(uris, quiet = false, startIndex = 0) {
   if (!deviceId) {
     if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
-  const body = { uris: uris };
-  if (startIndex > 0) body.offset = { position: startIndex };
+  const list = (Array.isArray(uris) ? uris : []).filter(Boolean);
+  if (!list.length) return false;
+  const safeIndex = Math.max(0, Math.min(startIndex, list.length - 1));
+  // Guardamos la lista original para poder reordenar al activar/desactivar el
+  // aleatorio sin volver a pedirla a Spotify.
+  playbackQueue = { uris: list.slice() };
+  const order = shuffleState ? shuffleFrom(list, safeIndex) : list;
+  const body = { uris: order };
+  if (!shuffleState && safeIndex > 0) body.offset = { position: safeIndex };
   try {
     await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
       body: JSON.stringify(body)
     });
-    updatePlayingTrackHighlight({ uri: uris[startIndex] || uris[0] });
+    updatePlayingTrackHighlight({ uri: order[0] });
     return true;
   } catch (error) {
     if (!quiet) {
@@ -2890,15 +2923,69 @@ async function playUris(uris, quiet = false, startIndex = 0) {
   }
 }
 
+// Reordena la cola que se está reproduciendo (lista explícita) manteniendo la
+// canción y la posición actuales. Así "siguiente" ya va al azar sin demora.
+async function reorderCurrentQueue() {
+  if (!playbackQueue || !playbackQueue.uris.length || !player || !playerHasState) return;
+  let currentUri = currentTrack && currentTrack.uri;
+  let position = currentPosition || 0;
+  let wasPaused = currentPaused;
+  try {
+    const state = await player.getCurrentState();
+    if (state && state.track_window && state.track_window.current_track) {
+      currentUri = state.track_window.current_track.uri;
+      position = state.position || 0;
+      wasPaused = !!state.paused;
+    }
+  } catch (error) {}
+  let index = playbackQueue.uris.indexOf(currentUri);
+  if (index < 0) index = 0;
+  const order = shuffleState ? shuffleFrom(playbackQueue.uris, index) : playbackQueue.uris;
+  const body = { uris: order };
+  if (!shuffleState && index > 0) body.offset = { position: index };
+  if (position > 0) body.position_ms = position;
+  const task = api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+    method: 'PUT',
+    body: JSON.stringify(body)
+  });
+  shufflePending = task.catch(() => {});
+  try {
+    await task;
+  } catch (error) {
+    setDeviceInfo('No se pudo cambiar el orden de reproducción.');
+  }
+  shufflePending = null;
+  if (wasPaused && player) {
+    try { await player.pause(); } catch (error) {}
+  }
+  if (currentUri) updatePlayingTrackHighlight({ uri: currentUri });
+}
+
 async function toggleShuffle() {
   shuffleState = !shuffleState;
   updatePlaybackButtons();
   renderMiniPlayer();
+  // Si estamos reproduciendo una lista explícita (playlist, búsqueda, populares)
+  // reordenamos localmente: instantáneo y sin depender de la API de shuffle.
+  if (playbackQueue && playerHasState) {
+    await reorderCurrentQueue();
+    return;
+  }
   try {
     await api('/v1/me/player/shuffle?state=' + shuffleState, { method: 'PUT' });
   } catch (error) {
     setDeviceInfo('Aleatorio: ' + (shuffleState ? 'sí' : 'no') + '.');
   }
+}
+
+// "Siguiente" con espera mínima: si se acaba de cambiar el aleatorio y el
+// reordenamiento sigue en curso, se espera ese instante para que la canción
+// que suene sea realmente aleatoria y no la secuencial.
+async function goNext() {
+  if (shufflePending) {
+    try { await shufflePending; } catch (error) {}
+  }
+  runPlayerActionWithSync(() => player.nextTrack());
 }
 
 async function cycleRepeat() {
@@ -2957,6 +3044,7 @@ async function playContext(contextUri, trackUri) {
     document.getElementById('device-info').textContent = 'El reproductor aún no está listo.';
     return;
   }
+  playbackQueue = null;
   const body = { context_uri: contextUri };
   if (trackUri) body.offset = { uri: trackUri };
   try {
@@ -3021,7 +3109,7 @@ function setupMediaSession() {
     play: () => { if (currentPaused) runPlayerAction(() => player.togglePlay()); },
     pause: () => { if (!currentPaused) runPlayerAction(() => player.togglePlay()); },
     previoustrack: () => runPlayerActionWithSync(() => player.previousTrack()),
-    nexttrack: () => runPlayerActionWithSync(() => player.nextTrack()),
+    nexttrack: () => goNext(),
     seekto: details => {
       if (typeof details.seekTime === 'number') {
         runPlayerAction(() => player.seek(details.seekTime * 1000));
@@ -3323,7 +3411,7 @@ async function openMiniPlayer() {
   });
   doc.getElementById('pip-prev').addEventListener('click', () => runPlayerActionWithSync(() => player.previousTrack()));
   doc.getElementById('pip-play').addEventListener('click', () => runPlayerAction(() => player.togglePlay()));
-  doc.getElementById('pip-next').addEventListener('click', () => runPlayerActionWithSync(() => player.nextTrack()));
+  doc.getElementById('pip-next').addEventListener('click', () => goNext());
   doc.getElementById('pip-repeat').addEventListener('click', async () => {
     await cycleRepeat();
     renderMiniPlayer();
