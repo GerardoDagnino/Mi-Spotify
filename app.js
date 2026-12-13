@@ -893,7 +893,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('volume').addEventListener('input', event => {
     currentVolume = Number(event.target.value) / 100;
-    if (player) player.setVolume(currentVolume);
+    setPlayerVolume(currentVolume);
     syncVolumeControls();
   });
   document.getElementById('progress').addEventListener('input', event => {
@@ -2893,6 +2893,56 @@ function activatePlayerAudio() {
   } catch (error) {}
 }
 
+// Volumen real aplicado al reproductor (para poder hacer fundidos suaves sin
+// saltos). currentVolume es el volumen objetivo elegido por el usuario.
+let effectiveVolume = 0.8;
+let volumeFadeToken = 0;
+let dipActive = false;
+
+function setPlayerVolume(value) {
+  const v = Math.max(0, Math.min(1, value));
+  effectiveVolume = v;
+  if (player) {
+    try { player.setVolume(v); } catch (error) {}
+  }
+}
+
+// Hace un fundido corto de volumen. El "corte" al reordenar la cola suena como
+// un salto brusco a silencio: bajando y subiendo el volumen suave se nota mucho
+// menos. Cada llamada cancela el fundido anterior.
+function fadePlayerVolume(target, ms) {
+  return new Promise(resolve => {
+    const token = ++volumeFadeToken;
+    const from = effectiveVolume;
+    const duration = Math.max(1, ms);
+    const start = performance.now();
+    const step = () => {
+      if (token !== volumeFadeToken) { resolve(); return; }
+      const t = Math.min(1, (performance.now() - start) / duration);
+      setPlayerVolume(from + (target - from) * t);
+      if (t < 1) setTimeout(step, 16);
+      else resolve();
+    };
+    step();
+  });
+}
+
+// Espera (sin bloquear) a que el audio vuelva a sonar tras recargar la cola.
+function waitForPlaybackStarted(timeout = 2500) {
+  return new Promise(resolve => {
+    const start = Date.now();
+    const poll = async () => {
+      try {
+        const state = player && await player.getCurrentState();
+        if (state && !state.paused) { resolve(); return; }
+      } catch (error) {}
+      if (Date.now() - start > timeout) { resolve(); return; }
+      setTimeout(poll, 60);
+    };
+    poll();
+  });
+}
+
 // El aleatorio lo controlamos nosotros: en vez de fiarnos del flag "shuffle" de
 // Spotify (que al reactivarlo a veces deja de aplicarse), mandamos al
 // reproductor una lista de canciones YA ordenada. Así la siguiente canción,
@@ -2965,19 +3015,20 @@ async function playContextFallback(contextUri, trackUri, quiet = false) {
 }
 
 // Envía al reproductor una lista de URIs en el orden indicado.
-async function sendQueuePlaylist(orderUris, offset, positionMs, quiet = false) {
+async function sendQueuePlaylist(orderUris, offset, positionMs, quiet = false, opts = {}) {
   if (!deviceId) {
     if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
-  activatePlayerAudio();
+  if (opts.activate !== false) activatePlayerAudio();
   const body = { uris: orderUris };
   if (offset > 0) body.offset = { position: offset };
   if (positionMs > 0) body.position_ms = positionMs;
   try {
     await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      attempts: opts.attempts || 3
     });
     return true;
   } catch (error) {
@@ -3033,31 +3084,60 @@ async function playUris(uris, quiet = false, startIndex = 0, contextUri = null) 
 // canción: reenvía la lista desde la canción y el segundo en curso.
 async function retargetQueue() {
   if (!queueUris || !queueUris.length) return;
-  let curUri = currentTrack && currentTrack.uri;
-  let positionMs = currentPosition || 0;
-  try {
-    const state = player && await player.getCurrentState();
-    if (state && state.track_window && state.track_window.current_track) {
-      curUri = state.track_window.current_track.uri;
-      positionMs = state.position || 0;
-    }
-  } catch (error) {}
-  let idx = queueUris.indexOf(curUri);
-  if (idx < 0) idx = 0;
-  let order;
-  let offset;
-  if (shuffleState) {
-    order = shuffledIndices(queueUris.length, idx).map(i => queueUris[i]);
-    offset = 0;
-  } else {
-    order = queueUris.slice();
-    offset = idx;
-  }
   const wasPaused = currentPaused;
-  const ok = await sendQueuePlaylist(order, offset, positionMs, true);
-  if (ok) {
-    updatePlayingTrackHighlight({ uri: queueUris[idx] });
-    if (wasPaused) { try { await player.pause(); } catch (error) {} }
+  let ok = false;
+  try {
+    let curUri = currentTrack && currentTrack.uri;
+    let positionMs = currentPosition || 0;
+    try {
+      const state = player && await player.getCurrentState();
+      if (state && state.track_window && state.track_window.current_track) {
+        curUri = state.track_window.current_track.uri;
+        positionMs = state.position || 0;
+      }
+    } catch (error) {}
+    let idx = queueUris.indexOf(curUri);
+    if (idx < 0) idx = 0;
+    let order;
+    let offset;
+    if (shuffleState) {
+      order = shuffledIndices(queueUris.length, idx).map(i => queueUris[i]);
+      offset = 0;
+    } else {
+      order = queueUris.slice();
+      offset = idx;
+    }
+    // Fundido de bajada para que la recarga no suene como un corte seco.
+    if (!wasPaused) {
+      await fadePlayerVolume(0, 90);
+    } else {
+      setPlayerVolume(0);
+    }
+    ok = await sendQueuePlaylist(order, offset, positionMs, true, { attempts: 1, activate: false });
+    if (ok) {
+      updatePlayingTrackHighlight({ uri: queueUris[idx] });
+      if (wasPaused) {
+        try { await player.pause(); } catch (error) {}
+        dipActive = false;
+        fadePlayerVolume(currentVolume, 140);
+      } else {
+        // Armamos la subida suave justo después de pedir la recarga, para que
+        // se dispare cuando el audio vuelva (evento de reproducción) y no antes.
+        setPlayerVolume(0);
+        dipActive = true;
+        // Seguridad: si no llega el evento de reproducción, subimos igual.
+        setTimeout(() => {
+          if (dipActive) { dipActive = false; fadePlayerVolume(currentVolume, 240); }
+        }, 2000);
+      }
+    }
+  } catch (error) {
+    ok = false;
+  } finally {
+    if (!ok) {
+      dipActive = false;
+      fadePlayerVolume(currentVolume, 140);
+    }
   }
 }
 
@@ -3106,18 +3186,18 @@ async function handleTrackRepeat(state) {
   const shouldResume = !!state.paused;
   repeatRestarting = true;
   try {
-    await player.setVolume(0);
+    setPlayerVolume(0);
     await player.seek(0);
     if (shouldResume) await player.togglePlay();
     const target = currentVolume;
     let value = 0;
     const timer = setInterval(() => {
       value = Math.min(target, value + Math.max(0.04, target / 6));
-      player.setVolume(value);
+      setPlayerVolume(value);
       if (value >= target) clearInterval(timer);
     }, 40);
   } catch (error) {
-    player.setVolume(currentVolume);
+    setPlayerVolume(currentVolume);
     setDeviceInfo(error.message || 'No se pudo repetir la canción.');
   }
   setTimeout(() => { repeatRestarting = false; }, 600);
@@ -3480,7 +3560,7 @@ async function openMiniPlayer() {
   });
   pipNodes.volume.addEventListener('input', event => {
     currentVolume = Number(event.target.value) / 100;
-    if (player) player.setVolume(currentVolume);
+    setPlayerVolume(currentVolume);
     syncVolumeControls();
   });
 
@@ -3588,6 +3668,12 @@ function setupPlayer() {
     updateMediaSession(track, state);
     updatePlaybackButtons();
     renderMiniPlayer();
+    // Al reordenar la cola bajamos el volumen; en cuanto vuelve a sonar,
+    // lo subimos suave para que el cambio no se note como un corte.
+    if (dipActive && !state.paused) {
+      dipActive = false;
+      fadePlayerVolume(currentVolume, 240);
+    }
     handleTrackRepeat(state);
   });
 
@@ -3599,7 +3685,7 @@ function setupPlayer() {
     });
   });
 
-  player.setVolume(0.8);
+  setPlayerVolume(0.8);
   updatePlaybackButtons();
   player.connect();
 }
