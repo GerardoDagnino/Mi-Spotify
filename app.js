@@ -2903,9 +2903,10 @@ function applyShuffleState() {
   shuffleApplying = true;
   const run = (async () => {
     try {
+      const target = deviceId ? '&device_id=' + encodeURIComponent(deviceId) : '';
       while (true) {
         const want = shuffleState;
-        await api('/v1/me/player/shuffle?state=' + want, { method: 'PUT', attempts: 1 });
+        await api('/v1/me/player/shuffle?state=' + want + target, { method: 'PUT', attempts: 2 });
         if (want === shuffleState) break;
       }
     } catch (error) {
@@ -2972,7 +2973,8 @@ async function cycleRepeat() {
   updatePlaybackButtons();
   renderMiniPlayer();
   try {
-    await api('/v1/me/player/repeat?state=' + next, { method: 'PUT' });
+    const target = deviceId ? '&device_id=' + encodeURIComponent(deviceId) : '';
+    await api('/v1/me/player/repeat?state=' + next + target, { method: 'PUT' });
   } catch (error) {
     setDeviceInfo('Repetir: canción activado.');
   }
