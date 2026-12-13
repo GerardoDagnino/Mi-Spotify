@@ -2,7 +2,6 @@ let player = null;
 let deviceId = null;
 let currentContext = null;
 let shuffleState = false;
-let playbackQueue = null;
 let shufflePending = null;
 let repeatState = 'off';
 let seeking = false;
@@ -1030,16 +1029,6 @@ async function api(path, options = {}) {
     ? 'https://api.spotify.com' + path
     : 'https://api.spotify.com/v1' + path;
 
-  if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
-    const cached = apiGetCache.get(url);
-    if (cached !== undefined) {
-      debug.status = 'HTTP 200 (caché)';
-      debug.ms = Date.now() - started;
-      lastApiDebug = debug;
-      return cached;
-    }
-  }
-
   const directInit = {
     ...options,
     headers: {
@@ -1059,6 +1048,19 @@ async function api(path, options = {}) {
     error: '',
     ms: 0
   };
+
+  // Ojo: esta comprobación de caché va después de declarar "started"/"debug";
+  // antes provocaba un error de inicialización en la segunda búsqueda idéntica.
+  if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+    const cached = apiGetCache.get(url);
+    if (cached !== undefined) {
+      debug.status = 'HTTP 200 (caché)';
+      debug.ms = Date.now() - started;
+      lastApiDebug = debug;
+      return cached;
+    }
+  }
+
   let lastResponse = null;
   let lastError = null;
   let legacyTried = false;
@@ -2484,12 +2486,10 @@ async function loadHome() {
   const failed = results.filter(result => result.status === 'rejected');
   if (failed.length && failed.some(result => isForbidden(result.reason))) {
     home.insertBefore(createHomeScopeNotice(), mixSection.section);
-  } else if (failed.length === results.length) {
+  } else if (failed.length === results.length && !usingCache) {
     const notice = document.createElement('div');
     notice.className = 'offline-notice';
-    notice.textContent = usingCache
-      ? 'No se pudieron actualizar las recomendaciones. Se muestran los datos guardados.'
-      : 'No se pudieron cargar las recomendaciones. Revisa tu conexión y pulsa el botón de Inicio otra vez.';
+    notice.textContent = 'No se pudieron cargar las recomendaciones. Revisa tu conexión y pulsa el botón de Inicio otra vez.';
     home.insertBefore(notice, mixSection.section);
   }
 
@@ -2882,16 +2882,17 @@ async function searchTracks() {
 }
 
 // Devuelve la lista con la canción elegida primero y el resto en orden aleatorio.
-function shuffleFrom(list, keepIndex) {
-  const keep = list[keepIndex];
-  const rest = list.filter((_, index) => index !== keepIndex);
-  for (let i = rest.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = rest[i];
-    rest[i] = rest[j];
-    rest[j] = tmp;
-  }
-  return keep !== undefined ? [keep, ...rest] : rest;
+// Activa o desactiva el aleatorio en la reproducción actual. Spotify reordena
+// la cola que está sonando sin reiniciar la canción: al activarlo, la siguiente
+// canción (por botón o al terminar) es aleatoria; al quitarlo, vuelve el orden
+// normal de la lista. Guardamos la promesa para que "siguiente" espere si hace
+// falta, y así nunca suene la secuencial por una carrera.
+function applyShuffleState() {
+  const task = api('/v1/me/player/shuffle?state=' + shuffleState, { method: 'PUT' })
+    .catch(() => { setDeviceInfo('No se pudo cambiar el aleatorio.'); });
+  shufflePending = task;
+  task.then(() => { if (shufflePending === task) shufflePending = null; });
+  return task;
 }
 
 async function playUris(uris, quiet = false, startIndex = 0) {
@@ -2902,18 +2903,16 @@ async function playUris(uris, quiet = false, startIndex = 0) {
   const list = (Array.isArray(uris) ? uris : []).filter(Boolean);
   if (!list.length) return false;
   const safeIndex = Math.max(0, Math.min(startIndex, list.length - 1));
-  // Guardamos la lista original para poder reordenar al activar/desactivar el
-  // aleatorio sin volver a pedirla a Spotify.
-  playbackQueue = { uris: list.slice() };
-  const order = shuffleState ? shuffleFrom(list, safeIndex) : list;
-  const body = { uris: order };
-  if (!shuffleState && safeIndex > 0) body.offset = { position: safeIndex };
+  const body = { uris: list };
+  if (safeIndex > 0) body.offset = { position: safeIndex };
   try {
     await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
       body: JSON.stringify(body)
     });
-    updatePlayingTrackHighlight({ uri: order[0] });
+    updatePlayingTrackHighlight({ uri: list[safeIndex] || list[0] });
+    // Si el aleatorio ya estaba activo, lo aplicamos a esta nueva cola.
+    if (shuffleState) applyShuffleState();
     return true;
   } catch (error) {
     if (!quiet) {
@@ -2923,64 +2922,16 @@ async function playUris(uris, quiet = false, startIndex = 0) {
   }
 }
 
-// Reordena la cola que se está reproduciendo (lista explícita) manteniendo la
-// canción y la posición actuales. Así "siguiente" ya va al azar sin demora.
-async function reorderCurrentQueue() {
-  if (!playbackQueue || !playbackQueue.uris.length || !player || !playerHasState) return;
-  let currentUri = currentTrack && currentTrack.uri;
-  let position = currentPosition || 0;
-  let wasPaused = currentPaused;
-  try {
-    const state = await player.getCurrentState();
-    if (state && state.track_window && state.track_window.current_track) {
-      currentUri = state.track_window.current_track.uri;
-      position = state.position || 0;
-      wasPaused = !!state.paused;
-    }
-  } catch (error) {}
-  let index = playbackQueue.uris.indexOf(currentUri);
-  if (index < 0) index = 0;
-  const order = shuffleState ? shuffleFrom(playbackQueue.uris, index) : playbackQueue.uris;
-  const body = { uris: order };
-  if (!shuffleState && index > 0) body.offset = { position: index };
-  if (position > 0) body.position_ms = position;
-  const task = api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
-    method: 'PUT',
-    body: JSON.stringify(body)
-  });
-  shufflePending = task.catch(() => {});
-  try {
-    await task;
-  } catch (error) {
-    setDeviceInfo('No se pudo cambiar el orden de reproducción.');
-  }
-  shufflePending = null;
-  if (wasPaused && player) {
-    try { await player.pause(); } catch (error) {}
-  }
-  if (currentUri) updatePlayingTrackHighlight({ uri: currentUri });
-}
-
 async function toggleShuffle() {
   shuffleState = !shuffleState;
   updatePlaybackButtons();
   renderMiniPlayer();
-  // Si estamos reproduciendo una lista explícita (playlist, búsqueda, populares)
-  // reordenamos localmente: instantáneo y sin depender de la API de shuffle.
-  if (playbackQueue && playerHasState) {
-    await reorderCurrentQueue();
-    return;
-  }
-  try {
-    await api('/v1/me/player/shuffle?state=' + shuffleState, { method: 'PUT' });
-  } catch (error) {
-    setDeviceInfo('Aleatorio: ' + (shuffleState ? 'sí' : 'no') + '.');
-  }
+  await applyShuffleState();
 }
 
-// "Siguiente" con espera mínima: si se acaba de cambiar el aleatorio y el
-// reordenamiento sigue en curso, se espera ese instante para que la canción
-// que suene sea realmente aleatoria y no la secuencial.
+// "Siguiente" con espera mínima: si se acaba de cambiar el aleatorio y Spotify
+// sigue reordenando, se espera ese instante para que suene una canción
+// realmente aleatoria (o en orden normal) y no la secuencial.
 async function goNext() {
   if (shufflePending) {
     try { await shufflePending; } catch (error) {}
@@ -3044,7 +2995,6 @@ async function playContext(contextUri, trackUri) {
     document.getElementById('device-info').textContent = 'El reproductor aún no está listo.';
     return;
   }
-  playbackQueue = null;
   const body = { context_uri: contextUri };
   if (trackUri) body.offset = { uri: trackUri };
   try {
@@ -3053,6 +3003,7 @@ async function playContext(contextUri, trackUri) {
       body: JSON.stringify(body)
     });
     if (trackUri) updatePlayingTrackHighlight({ uri: trackUri });
+    if (shuffleState) applyShuffleState();
   } catch (error) {
     setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
   }
