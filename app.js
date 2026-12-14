@@ -1051,7 +1051,10 @@ async function api(path, options = {}) {
 
   // Ojo: esta comprobación de caché va después de declarar "started"/"debug";
   // antes provocaba un error de inicialización en la segunda búsqueda idéntica.
-  if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
+  // Solo cacheamos peticiones GET: los PUT/POST (aunque no lleven cuerpo, como
+  // shuffle o repeat) deben llegar siempre a Spotify y no leerse de la caché.
+  const isGetRequest = !options.method || options.method.toUpperCase() === 'GET';
+  if (!options.bypassCache && isGetRequest) {
     const cached = apiGetCache.get(url);
     if (cached !== undefined) {
       debug.status = 'HTTP 200 (caché)';
@@ -1076,7 +1079,7 @@ async function api(path, options = {}) {
         debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
         if (response.ok && (isJsonResponse(response) || response.status === 204)) {
           const result = parseApiResponse(response, path);
-          if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
+          if (!options.bypassCache && isGetRequest) {
             apiGetCache.set(url, result);
           }
           debug.status = 'HTTP ' + response.status;
@@ -1099,7 +1102,7 @@ async function api(path, options = {}) {
         debug.worker = 'HTTP ' + response.status;
         if (response.ok || response.status === 204) {
           const result = parseApiResponse(response, path);
-          if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
+          if (!options.bypassCache && isGetRequest) {
             apiGetCache.set(url, result);
           }
           debug.status = 'HTTP ' + response.status;
@@ -1124,7 +1127,7 @@ async function api(path, options = {}) {
           const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
           if (legacy.ok || isJsonResponse(legacy)) {
             const result = parseApiResponse(legacy, path);
-            if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
+            if (!options.bypassCache && isGetRequest) {
               apiGetCache.set(url, result);
             }
             debug.worker = 'legado HTTP ' + legacy.status;
@@ -2919,29 +2922,46 @@ function applyServerShuffle() {
   return api(url, { method: 'PUT', attempts: 2 }).catch(() => {});
 }
 
-// Activa/desactiva el aleatorio y CONFIRMA que Spotify lo aplicó de verdad,
-// reintentando si hace falta. Devuelve true solo cuando el estado coincide.
+// Activa/desactiva el aleatorio y comprueba que Spotify lo aplicó. Si el
+// estado tarda en aparecer o hay otro dispositivo activo, reintenta; si el
+// cambio fue aceptado pero no se puede confirmar, lo damos por aplicado para
+// que el botón nunca se quede atascado.
 async function confirmShuffle(target) {
   if (!deviceId) return false;
   const url = '/v1/me/player/shuffle?state=' + target + '&device_id=' + encodeURIComponent(deviceId);
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    let putOk = false;
+  const activateDevice = () => api('/v1/me/player', {
+    method: 'PUT',
+    body: JSON.stringify({ device_ids: [deviceId], play: false }),
+    attempts: 1
+  }).catch(() => {});
+  const deadline = Date.now() + 3200;
+  let lastPutOk = false;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    lastPutOk = false;
     try {
       await api(url, { method: 'PUT', attempts: 1 });
-      putOk = true;
+      lastPutOk = true;
     } catch (error) {}
-    await sleep(220);
-    let current = null;
+    await sleep(180);
+    let data = null;
     try {
-      const data = await api('/v1/me/player', { bypassCache: true });
-      if (data && typeof data.shuffle_state === 'boolean') current = data.shuffle_state;
+      data = await api('/v1/me/player', { bypassCache: true });
     } catch (error) {}
+    const current = data && typeof data.shuffle_state === 'boolean' ? data.shuffle_state : null;
     if (current === target) return true;
-    // Sin reproducción que consultar no podemos verificar: aceptamos si el PUT fue bien.
-    if (current === null) return putOk;
-    await sleep(280);
+    // Sin estado que leer (no hay reproducción) aceptamos si el PUT fue bien.
+    if (current === null && lastPutOk) return true;
+    // Si el dispositivo activo es otro, el estado leído no es el nuestro:
+    // nos volvemos a poner como dispositivo activo y reintentamos.
+    if (data && data.device && data.device.id && data.device.id !== deviceId) {
+      await activateDevice();
+    } else if (!lastPutOk) {
+      await activateDevice();
+    }
+    if (Date.now() >= deadline) return lastPutOk;
+    await sleep(170);
   }
-  return false;
+  return lastPutOk;
 }
 
 // Lee el estado real del aleatorio desde Spotify y lo refleja en la interfaz.
