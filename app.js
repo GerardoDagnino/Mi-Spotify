@@ -30,8 +30,8 @@ let appActive = false;
 let lastListenActivityAt = Date.now();
 let inactivityPromptShown = false;
 let inactivityDeadline = 0;
-const INACTIVITY_LIMIT_MS = 30 * 1000; // PRUEBA temporal: 30 s (normal: 30 min)
-const INACTIVITY_GRACE_MS = 15 * 1000; // PRUEBA temporal: 15 s (normal: 5 min)
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000;
+const INACTIVITY_GRACE_MS = 5 * 60 * 1000;
 try {
   directApiBlocked = sessionStorage.getItem('spotify_direct_blocked') === '1';
 } catch (error) {}
