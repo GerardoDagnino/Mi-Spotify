@@ -1240,6 +1240,53 @@ button.ghost:hover {
   color: #8a8a8a;
 }
 
+.search-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #1b1b1b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  overflow-y: auto;
+  max-height: 320px;
+}
+
+.search-suggestions[hidden] {
+  display: none;
+}
+
+.search-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-suggestion:hover,
+.search-suggestion:focus {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+
+.search-suggestion .ss-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.search-suggestion .ss-sub {
+  font-size: 12px;
+  color: #9a9a9a;
+}
+
 .volume-area {
   display: flex;
   flex-direction: column;
