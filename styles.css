@@ -1844,6 +1844,29 @@ input[type="range"]::-moz-range-thumb {
   color: #000000;
 }
 
+.control-btn.pending {
+  color: transparent;
+  position: relative;
+}
+
+.control-btn.pending::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -8px 0 0 -8px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #1ed760;
+  border-radius: 50%;
+  animation: control-spin 0.7s linear infinite;
+}
+
+@keyframes control-spin {
+  to { transform: rotate(360deg); }
+}
+
 .play-button {
   width: 48px;
   height: 48px;

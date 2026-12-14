@@ -1051,7 +1051,7 @@ async function api(path, options = {}) {
 
   // Ojo: esta comprobación de caché va después de declarar "started"/"debug";
   // antes provocaba un error de inicialización en la segunda búsqueda idéntica.
-  if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+  if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
     const cached = apiGetCache.get(url);
     if (cached !== undefined) {
       debug.status = 'HTTP 200 (caché)';
@@ -1076,7 +1076,7 @@ async function api(path, options = {}) {
         debug.direct = 'HTTP ' + response.status + (isJsonResponse(response) ? '' : ' no JSON');
         if (response.ok && (isJsonResponse(response) || response.status === 204)) {
           const result = parseApiResponse(response, path);
-          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+          if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
             apiGetCache.set(url, result);
           }
           debug.status = 'HTTP ' + response.status;
@@ -1099,7 +1099,7 @@ async function api(path, options = {}) {
         debug.worker = 'HTTP ' + response.status;
         if (response.ok || response.status === 204) {
           const result = parseApiResponse(response, path);
-          if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+          if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
             apiGetCache.set(url, result);
           }
           debug.status = 'HTTP ' + response.status;
@@ -1124,7 +1124,7 @@ async function api(path, options = {}) {
           const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
           if (legacy.ok || isJsonResponse(legacy)) {
             const result = parseApiResponse(legacy, path);
-            if (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET') {
+            if (!options.bypassCache && (!options.body || options.method === undefined || options.method.toUpperCase() === 'GET')) {
               apiGetCache.set(url, result);
             }
             debug.worker = 'legado HTTP ' + legacy.status;
@@ -2893,11 +2893,9 @@ function activatePlayerAudio() {
   } catch (error) {}
 }
 
-// Volumen real aplicado al reproductor (para poder hacer fundidos suaves sin
-// saltos). currentVolume es el volumen objetivo elegido por el usuario.
+// Volumen real aplicado al reproductor. currentVolume es el volumen objetivo
+// elegido por el usuario.
 let effectiveVolume = 0.8;
-let volumeFadeToken = 0;
-let dipActive = false;
 
 function setPlayerVolume(value) {
   const v = Math.max(0, Math.min(1, value));
@@ -2907,86 +2905,55 @@ function setPlayerVolume(value) {
   }
 }
 
-// Hace un fundido corto de volumen. El "corte" al reordenar la cola suena como
-// un salto brusco a silencio: bajando y subiendo el volumen suave se nota mucho
-// menos. Cada llamada cancela el fundido anterior.
-function fadePlayerVolume(target, ms) {
-  return new Promise(resolve => {
-    const token = ++volumeFadeToken;
-    const from = effectiveVolume;
-    const duration = Math.max(1, ms);
-    const start = performance.now();
-    const step = () => {
-      if (token !== volumeFadeToken) { resolve(); return; }
-      const t = Math.min(1, (performance.now() - start) / duration);
-      setPlayerVolume(from + (target - from) * t);
-      if (t < 1) setTimeout(step, 16);
-      else resolve();
-    };
-    step();
-  });
-}
+// El aleatorio lo maneja Spotify (su propio shuffle). Así siempre funciona,
+// incluso en listas enormes, y cambiar de aleatorio no corta la canción actual.
+// Como puede tardar un instante en aplicarse, el botón muestra un indicador
+// girando hasta confirmar el estado real con Spotify.
+let shuffleBusy = false; // hay un cambio de aleatorio pendiente de confirmar
 
-// Espera (sin bloquear) a que el audio vuelva a sonar tras recargar la cola.
-function waitForPlaybackStarted(timeout = 2500) {
-  return new Promise(resolve => {
-    const start = Date.now();
-    const poll = async () => {
-      try {
-        const state = player && await player.getCurrentState();
-        if (state && !state.paused) { resolve(); return; }
-      } catch (error) {}
-      if (Date.now() - start > timeout) { resolve(); return; }
-      setTimeout(poll, 60);
-    };
-    poll();
-  });
-}
-
-// El aleatorio lo controlamos nosotros: en vez de fiarnos del flag "shuffle" de
-// Spotify (que al reactivarlo a veces deja de aplicarse), mandamos al
-// reproductor una lista de canciones YA ordenada. Así la siguiente canción,
-// tanto al pulsar "siguiente" como al terminar sola, sigue siempre nuestro
-// orden. Al activar o quitar el aleatorio reenviamos la lista desde la canción
-// y el segundo en curso, sin cortar la reproducción.
-let queueUris = null;          // orden original (sin mezclar) de la cola actual
-let queueMode = 'uris';        // 'uris' = orden propio; 'context' = respaldo de Spotify
-let queueRetargeting = null;   // reordenación en curso tras cambiar el aleatorio
-let queueLock = Promise.resolve(); // serializa los envíos de cola (evita desorden)
-function withQueueLock(task) {
-  const run = queueLock.then(task, task);
-  queueLock = run.then(() => {}, () => {});
-  return run;
-}
-
-// Índices mezclados dejando el índice "keep" (la canción actual) al frente.
-function shuffledIndices(count, keep) {
-  const rest = [];
-  for (let i = 0; i < count; i += 1) if (i !== keep) rest.push(i);
-  for (let i = rest.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = rest[i];
-    rest[i] = rest[j];
-    rest[j] = tmp;
-  }
-  if (keep >= 0 && keep < count) return [keep, ...rest];
-  return rest;
-}
-
-// Dejamos el shuffle propio de Spotify apagado en este dispositivo para que
-// respete el orden exacto que le enviamos nosotros.
-function disableServerShuffle() {
-  if (!deviceId) return Promise.resolve();
-  const url = '/v1/me/player/shuffle?state=false&device_id=' + encodeURIComponent(deviceId);
-  return api(url, { method: 'PUT', attempts: 1 }).catch(() => {});
-}
-
-// Respaldo: usa el shuffle propio de Spotify (solo para listas enormes que no
-// caben en el cuerpo de /play y se reproducen por contexto).
+// Pide a Spotify que active o desactive su propia mezcla. Es de "dispara y
+// olvida": se usa al empezar a reproducir para respetar la preferencia actual.
 function applyServerShuffle() {
   if (!deviceId) return Promise.resolve();
   const url = '/v1/me/player/shuffle?state=' + shuffleState + '&device_id=' + encodeURIComponent(deviceId);
   return api(url, { method: 'PUT', attempts: 2 }).catch(() => {});
+}
+
+// Activa/desactiva el aleatorio y CONFIRMA que Spotify lo aplicó de verdad,
+// reintentando si hace falta. Devuelve true solo cuando el estado coincide.
+async function confirmShuffle(target) {
+  if (!deviceId) return false;
+  const url = '/v1/me/player/shuffle?state=' + target + '&device_id=' + encodeURIComponent(deviceId);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    let putOk = false;
+    try {
+      await api(url, { method: 'PUT', attempts: 1 });
+      putOk = true;
+    } catch (error) {}
+    await sleep(220);
+    let current = null;
+    try {
+      const data = await api('/v1/me/player', { bypassCache: true });
+      if (data && typeof data.shuffle_state === 'boolean') current = data.shuffle_state;
+    } catch (error) {}
+    if (current === target) return true;
+    // Sin reproducción que consultar no podemos verificar: aceptamos si el PUT fue bien.
+    if (current === null) return putOk;
+    await sleep(280);
+  }
+  return false;
+}
+
+// Lee el estado real del aleatorio desde Spotify y lo refleja en la interfaz.
+async function syncShuffleFromServer() {
+  try {
+    const data = await api('/v1/me/player', { bypassCache: true });
+    if (data && typeof data.shuffle_state === 'boolean' && !shuffleBusy) {
+      shuffleState = data.shuffle_state;
+      updatePlaybackButtons();
+      renderMiniPlayer();
+    }
+  } catch (error) {}
 }
 
 // Reproduce un contexto (lista/álbum) directamente, sin enviar la lista entera.
@@ -3039,129 +3006,53 @@ async function sendQueuePlaylist(orderUris, offset, positionMs, quiet = false, o
   }
 }
 
-// Empieza a reproducir una lista guardando su orden original. Si el aleatorio
-// está activo, la canción elegida suena primero y el resto queda mezclado
-// detrás; si no, se reproduce en orden normal desde esa canción.
+// Empieza a reproducir una lista. Si tenemos el contexto real (lista/álbum)
+// lo reproducimos por contexto: Spotify maneja la cola, su shuffle funciona
+// siempre y no hay límite de tamaño. Para listas sueltas (búsqueda, top) o si
+// el contexto falla, enviamos las URIs.
 async function playUris(uris, quiet = false, startIndex = 0, contextUri = null) {
   const list = (Array.isArray(uris) ? uris : []).filter(Boolean);
   if (!list.length) return false;
   const idx = Math.max(0, Math.min(startIndex, list.length - 1));
   activatePlayerAudio();
-  return withQueueLock(async () => {
-    // Si venimos de un respaldo por contexto, apagamos el shuffle de Spotify
-    // para que no vuelva a mezclar el orden que le enviamos.
-    if (queueMode === 'context') await disableServerShuffle();
-    queueMode = 'uris';
-    queueUris = list.slice();
-    let order;
-    let offset;
-    if (shuffleState) {
-      order = shuffledIndices(list.length, idx).map(i => list[i]);
-      offset = 0;
-    } else {
-      order = list.slice();
-      offset = idx;
-    }
-    const ok = await sendQueuePlaylist(order, offset, 0, quiet);
-    if (ok) {
-      updatePlayingTrackHighlight({ uri: list[idx] });
+  if (contextUri) {
+    const started = await playContextFallback(contextUri, list[idx], quiet);
+    if (started) {
+      applyServerShuffle();
       return true;
     }
-    // La lista era demasiado grande (o falló el envío): reproducimos por
-    // contexto y dejamos que Spotify se encargue del aleatorio.
-    if (contextUri) {
-      queueMode = 'context';
-      queueUris = null;
-      const started = await playContextFallback(contextUri, list[idx], quiet);
-      if (started) applyServerShuffle();
-      return started;
-    }
-    return false;
-  });
-}
-
-// Reordena la cola actual al activar o quitar el aleatorio, sin cortar la
-// canción: reenvía la lista desde la canción y el segundo en curso.
-async function retargetQueue() {
-  if (!queueUris || !queueUris.length) return;
-  const wasPaused = currentPaused;
-  let ok = false;
-  try {
-    let curUri = currentTrack && currentTrack.uri;
-    let positionMs = currentPosition || 0;
-    try {
-      const state = player && await player.getCurrentState();
-      if (state && state.track_window && state.track_window.current_track) {
-        curUri = state.track_window.current_track.uri;
-        positionMs = state.position || 0;
-      }
-    } catch (error) {}
-    let idx = queueUris.indexOf(curUri);
-    if (idx < 0) idx = 0;
-    let order;
-    let offset;
-    if (shuffleState) {
-      order = shuffledIndices(queueUris.length, idx).map(i => queueUris[i]);
-      offset = 0;
-    } else {
-      order = queueUris.slice();
-      offset = idx;
-    }
-    // Fundido de bajada para que la recarga no suene como un corte seco.
-    if (!wasPaused) {
-      await fadePlayerVolume(0, 90);
-    } else {
-      setPlayerVolume(0);
-    }
-    ok = await sendQueuePlaylist(order, offset, positionMs, true, { attempts: 1, activate: false });
-    if (ok) {
-      updatePlayingTrackHighlight({ uri: queueUris[idx] });
-      if (wasPaused) {
-        try { await player.pause(); } catch (error) {}
-        dipActive = false;
-        fadePlayerVolume(currentVolume, 140);
-      } else {
-        // Armamos la subida suave justo después de pedir la recarga, para que
-        // se dispare cuando el audio vuelva (evento de reproducción) y no antes.
-        setPlayerVolume(0);
-        dipActive = true;
-        // Seguridad: si no llega el evento de reproducción, subimos igual.
-        setTimeout(() => {
-          if (dipActive) { dipActive = false; fadePlayerVolume(currentVolume, 240); }
-        }, 2000);
-      }
-    }
-  } catch (error) {
-    ok = false;
-  } finally {
-    if (!ok) {
-      dipActive = false;
-      fadePlayerVolume(currentVolume, 140);
-    }
   }
+  const ok = await sendQueuePlaylist(list, idx, 0, quiet);
+  if (ok) {
+    updatePlayingTrackHighlight({ uri: list[idx] });
+    applyServerShuffle();
+    return true;
+  }
+  return false;
 }
 
-function toggleShuffle() {
-  shuffleState = !shuffleState;
+// Activa o quita el aleatorio. Mientras Spotify confirma el cambio, el botón
+// muestra un indicador girando; cuando termina queda encendido o apagado fijo.
+async function toggleShuffle() {
+  if (shuffleBusy) return;
+  const target = !shuffleState;
+  shuffleBusy = true;
   updatePlaybackButtons();
   renderMiniPlayer();
-  if (queueMode === 'context') {
-    queueRetargeting = applyServerShuffle().finally(() => { queueRetargeting = null; });
-    return queueRetargeting;
+  let ok = false;
+  try {
+    ok = await confirmShuffle(target);
+  } catch (error) {
+    ok = false;
   }
-  if (queueUris && queueUris.length && playerHasState) {
-    queueRetargeting = withQueueLock(retargetQueue).finally(() => { queueRetargeting = null; });
-    return queueRetargeting;
-  }
-  return Promise.resolve();
+  if (ok) shuffleState = target;
+  shuffleBusy = false;
+  updatePlaybackButtons();
+  renderMiniPlayer();
+  if (!ok) setDeviceInfo('No se pudo cambiar el aleatorio. Inténtalo otra vez en un momento.');
 }
 
-// "Siguiente" con espera acotada: si se acaba de reordenar la cola esperamos un
-// momento a que termine, pero nunca nos colgamos si tarda.
-async function goNext() {
-  if (queueRetargeting) {
-    try { await Promise.race([queueRetargeting, sleep(1500)]); } catch (error) {}
-  }
+function goNext() {
   runPlayerActionWithSync(() => player.nextTrack());
 }
 
@@ -3206,8 +3097,9 @@ async function handleTrackRepeat(state) {
 function updatePlaybackButtons() {
   const shuffleButton = document.getElementById('shuffle-btn');
   shuffleButton.textContent = '\u21C4';
-  shuffleButton.classList.toggle('active', shuffleState);
-  shuffleButton.setAttribute('aria-label', 'Aleatorio: ' + (shuffleState ? 'sí' : 'no'));
+  shuffleButton.classList.toggle('pending', shuffleBusy);
+  shuffleButton.classList.toggle('active', shuffleState && !shuffleBusy);
+  shuffleButton.setAttribute('aria-label', 'Aleatorio: ' + (shuffleBusy ? 'aplicando' : (shuffleState ? 'sí' : 'no')));
 
   const repeatButton = document.getElementById('repeat-btn');
   repeatButton.textContent = repeatState === 'track' ? '\u21BB\u00B9' : '\u21BB';
@@ -3510,6 +3402,26 @@ async function openMiniPlayer() {
       color: #000000;
       box-shadow: 0 0 14px rgba(30, 215, 96, 0.35);
     }
+    .pip-controls button.pending {
+      color: transparent;
+      position: relative;
+    }
+    .pip-controls button.pending::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 13px;
+      height: 13px;
+      margin: -7px 0 0 -7px;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      border-top-color: #1ed760;
+      border-radius: 50%;
+      animation: pip-control-spin 0.7s linear infinite;
+    }
+    @keyframes pip-control-spin {
+      to { transform: rotate(360deg); }
+    }
     #pip-play {
       background: #1ed760;
       color: #000000;
@@ -3600,7 +3512,8 @@ function renderMiniPlayer() {
     pipNodes.art.style.display = 'none';
   }
   pipNodes.play.textContent = currentPaused ? '\u25B6' : '\u275A\u275A';
-  pipNodes.shuffle.classList.toggle('active', shuffleState);
+  pipNodes.shuffle.classList.toggle('pending', shuffleBusy);
+  pipNodes.shuffle.classList.toggle('active', shuffleState && !shuffleBusy);
   pipNodes.repeat.textContent = repeatState === 'track' ? '\u21BB\u00B9' : '\u21BB';
   pipNodes.repeat.classList.toggle('active', repeatState === 'track');
   updateMiniProgress(currentPosition, currentDuration);
@@ -3647,8 +3560,8 @@ function setupPlayer() {
       method: 'PUT',
       body: JSON.stringify({ device_ids: [deviceId], play: false })
     }).catch(error => setDeviceInfo(error.message));
-    // Controlamos el orden nosotros: apagamos el shuffle propio de Spotify.
-    disableServerShuffle();
+    // Usamos el shuffle propio de Spotify: reflejamos su estado real en la UI.
+    syncShuffleFromServer();
   });
 
   player.addListener('not_ready', () => {
@@ -3668,12 +3581,6 @@ function setupPlayer() {
     updateMediaSession(track, state);
     updatePlaybackButtons();
     renderMiniPlayer();
-    // Al reordenar la cola bajamos el volumen; en cuanto vuelve a sonar,
-    // lo subimos suave para que el cambio no se note como un corte.
-    if (dipActive && !state.paused) {
-      dipActive = false;
-      fadePlayerVolume(currentVolume, 240);
-    }
     handleTrackRepeat(state);
   });
 
