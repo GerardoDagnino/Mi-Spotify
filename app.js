@@ -24,6 +24,14 @@ let artistViewToken = 0;
 let homeViewToken = 0;
 let lastApiDebug = null;
 let directApiBlocked = false;
+// Inactividad: si no suena música durante un rato, preguntamos "¿Sigues ahí?"
+// y, si no respondes, se cierra la sesión.
+let appActive = false;
+let lastListenActivityAt = Date.now();
+let inactivityPromptShown = false;
+let inactivityDeadline = 0;
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000;
+const INACTIVITY_GRACE_MS = 5 * 60 * 1000;
 try {
   directApiBlocked = sessionStorage.getItem('spotify_direct_blocked') === '1';
 } catch (error) {}
@@ -321,6 +329,50 @@ function finishLogout() {
   } else {
     location.replace(location.pathname);
   }
+}
+
+// --- Inactividad: "¿Sigues ahí?" tras media hora sin escuchar música ---
+function markListeningActivity() {
+  lastListenActivityAt = Date.now();
+  // Si vuelve a sonar música mientras se muestra el aviso, lo damos por bueno.
+  if (inactivityPromptShown) confirmStillThere();
+}
+
+function evaluateInactivity() {
+  if (!appActive) return;
+  const now = Date.now();
+  if (inactivityPromptShown) {
+    if (now >= inactivityDeadline) autoLogoutForInactivity();
+    return;
+  }
+  if (now - lastListenActivityAt >= INACTIVITY_LIMIT_MS) showStillTherePrompt();
+}
+
+function showStillTherePrompt() {
+  inactivityPromptShown = true;
+  inactivityDeadline = Date.now() + INACTIVITY_GRACE_MS;
+  const modal = document.getElementById('still-there-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const button = document.getElementById('still-there-yes');
+  if (button) button.focus();
+}
+
+function confirmStillThere() {
+  inactivityPromptShown = false;
+  inactivityDeadline = 0;
+  const modal = document.getElementById('still-there-modal');
+  if (modal) modal.hidden = true;
+  lastListenActivityAt = Date.now();
+}
+
+function autoLogoutForInactivity() {
+  inactivityPromptShown = false;
+  inactivityDeadline = 0;
+  const modal = document.getElementById('still-there-modal');
+  if (modal) modal.hidden = true;
+  logout();
+  location.replace(location.pathname);
 }
 
 function closeAddModal() {
@@ -839,6 +891,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('diag-run').addEventListener('click', runDiagnostics);
   document.getElementById('logout-confirm').addEventListener('click', finishLogout);
+  document.getElementById('still-there-yes').addEventListener('click', confirmStillThere);
   document.getElementById('logout-cancel').addEventListener('click', closeLogoutModal);
   document.getElementById('logout-modal').addEventListener('click', event => {
     if (event.target.id === 'logout-modal') closeLogoutModal();
@@ -908,6 +961,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     seeking = false;
   });
   setInterval(updateProgressFromPlayer, 250);
+  setInterval(evaluateInactivity, 1000);
   const diagPanel = document.getElementById('diag-panel');
   if (diagPanel && !diagPanel.hidden) runDiagnostics();
 
@@ -927,6 +981,8 @@ async function showApp() {
   document.getElementById('login-screen').hidden = true;
   document.getElementById('app-screen').hidden = false;
   document.getElementById('player-bar').hidden = false;
+  appActive = true;
+  lastListenActivityAt = Date.now();
 
   const userArea = document.getElementById('user-area');
   userArea.innerHTML = '';
@@ -2780,6 +2836,7 @@ async function updateProgressFromPlayer() {
     const state = await player.getCurrentState();
     if (state) {
       updateProgress(state.position, state.duration);
+      if (!state.paused) markListeningActivity();
       if (repeatState === 'track') handleTrackRepeat(state);
     }
   } catch (error) {}
@@ -3601,6 +3658,7 @@ function setupPlayer() {
     updateMediaSession(track, state);
     updatePlaybackButtons();
     renderMiniPlayer();
+    if (!state.paused) markListeningActivity();
     handleTrackRepeat(state);
   });
 
