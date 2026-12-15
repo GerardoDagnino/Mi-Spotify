@@ -2458,6 +2458,14 @@ body.youtube-mode #player-bar {
   display: none !important;
 }
 
+#app-screen.youtube-mode #tracks {
+  display: none !important;
+}
+
+#app-screen.youtube-mode .search-row {
+  display: none !important;
+}
+
 #app-screen.youtube-mode #playlist-title {
   display: block;
   margin-bottom: 14px;
@@ -2465,4 +2473,23 @@ body.youtube-mode #player-bar {
 
 #app-screen.youtube-mode .tracks-panel {
   min-height: 70vh;
+}
+
+body.youtube-mode {
+  background: radial-gradient(circle at 15% -10%, #5a1212 0, transparent 38%),
+    linear-gradient(180deg, #2a0a0a 0%, #141010 45%, #0f0f0f 100%);
+}
+
+#app-screen.youtube-mode #home-btn {
+  opacity: 0.85;
+}
+
+#app-screen.youtube-mode #create-playlist-btn,
+#app-screen.youtube-mode #export-btn {
+  display: none !important;
+}
+
+#app-screen.youtube-mode .playlists-panel {
+  background: rgba(28, 14, 14, 0.9);
+  border-color: rgba(255, 70, 70, 0.16);
 }
