@@ -2391,12 +2391,8 @@ body.light .embed-card {
 }
 
 /* YouTube mode: themed view that hides Spotify-only UI */
-#app-screen.youtube-mode {
-  grid-template-columns: 1fr;
-  gap: 0;
-}
-
-#app-screen.youtube-mode .playlists-panel {
+#app-screen.youtube-mode .panel-title,
+#app-screen.youtube-mode #playlists {
   display: none !important;
 }
 
