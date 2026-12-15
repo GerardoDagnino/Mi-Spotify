@@ -64,6 +64,10 @@
           <span class="home-nav-icon" aria-hidden="true">⌂</span>
           <span>Inicio</span>
         </button>
+        <button id="youtube-btn" class="home-nav" type="button">
+          <span class="home-nav-icon" aria-hidden="true">&#9655;</span>
+          <span>YouTube</span>
+        </button>
         <div class="panel-title">
           <h2>Playlist</h2>
           <div class="panel-actions">
@@ -82,6 +86,18 @@
         </div>
         <h2 id="playlist-title">Inicio</h2>
         <div id="tracks"></div>
+        <div id="youtube-view" class="youtube-view" hidden>
+          <div class="youtube-search-row">
+            <input id="youtube-search-input" type="search" placeholder="Buscar videos en YouTube…" />
+            <button id="youtube-search-btn">Buscar</button>
+          </div>
+          <p id="youtube-status" class="youtube-status" hidden></p>
+          <div id="youtube-player-wrap" class="youtube-player-wrap" hidden>
+            <div id="youtube-player-host" class="youtube-player-host"></div>
+          </div>
+          <p id="youtube-now-title" class="youtube-now-title"></p>
+          <div id="youtube-results" class="youtube-results"></div>
+        </div>
       </div>
     </section>
   </main>
@@ -172,6 +188,7 @@
 
   <script src="auth.js?v=14"></script>
   <script src="app.js?v=67"></script>
+  <script src="youtube.js?v=1"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </body>
 </html>
