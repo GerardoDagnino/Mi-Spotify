@@ -1,20 +1,11 @@
-﻿const YOUTUBE_API_KEY_STORAGE = 'youtube_api_key_v1';
+﻿const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
 
-function getYouTubeApiKey() {
+function getWorkerBase() {
   try {
-    return String(localStorage.getItem(YOUTUBE_API_KEY_STORAGE) || '').trim();
+    return String(localStorage.getItem('spotify_proxy') || DEFAULT_PROXY).trim().replace(/\/$/, '');
   } catch (error) {
-    return '';
+    return DEFAULT_PROXY;
   }
-}
-
-function setYouTubeApiKey(value) {
-  const clean = String(value || '').trim();
-  try {
-    if (clean) localStorage.setItem(YOUTUBE_API_KEY_STORAGE, clean);
-    else localStorage.removeItem(YOUTUBE_API_KEY_STORAGE);
-  } catch (error) {}
-  return clean;
 }
 
 (() => {
@@ -188,25 +179,12 @@ function setYouTubeApiKey(value) {
       setStatus('Escribe algo para buscar videos.');
       return;
     }
-    const apiKey = getYouTubeApiKey();
-    if (!apiKey) {
-      const entered = window.prompt('Pega tu clave de API de YouTube (se guardará solo en este navegador):', '');
-      if (entered === null) return;
-      const saved = setYouTubeApiKey(entered);
-      if (!saved) {
-        setStatus('Falta la clave de API de YouTube para poder buscar.', true);
-        return;
-      }
-    }
-    const key = getYouTubeApiKey();
     state.lastQuery = query;
     setStatus('Buscando en YouTube…');
     renderResults([]);
 
-    const url = 'https://www.googleapis.com/youtube/v3/search'
-      + '?part=snippet&type=video&maxResults=12&videoEmbeddable=true&videoSyndicated=true&safeSearch=moderate'
-      + '&q=' + encodeURIComponent(query)
-      + '&key=' + encodeURIComponent(key);
+    const workerBase = getWorkerBase();
+    const url = workerBase + '/youtube-search?q=' + encodeURIComponent(query);
 
     let response;
     try {
