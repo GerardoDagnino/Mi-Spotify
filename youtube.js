@@ -1,10 +1,10 @@
-﻿const DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
+﻿const YT_DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
 
 function getWorkerBase() {
   try {
-    return String(localStorage.getItem('spotify_proxy') || DEFAULT_PROXY).trim().replace(/\/$/, '');
+    return String(localStorage.getItem('spotify_proxy') || YT_DEFAULT_PROXY).trim().replace(/\/$/, '');
   } catch (error) {
-    return DEFAULT_PROXY;
+    return YT_DEFAULT_PROXY;
   }
 }
 
@@ -55,14 +55,19 @@ function getWorkerBase() {
     const homeBtn = $('home-btn');
     const ytBtn = $('youtube-btn');
     const layout = $('app-screen');
+    const playerBar = $('player-bar');
     if (tracks) tracks.hidden = true;
     if (yt) yt.hidden = false;
-    if (title) title.textContent = 'YouTube';
+    if (title) {
+      title.textContent = 'YouTube';
+      title.style.display = '';
+    }
     if (searchRow) searchRow.style.display = 'none';
     if (homeBtn) homeBtn.classList.remove('active');
     if (ytBtn) ytBtn.classList.add('active');
     if (layout) layout.classList.add('youtube-mode');
     document.body.classList.add('youtube-mode');
+    if (playerBar) playerBar.style.display = 'none';
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
   }
 
@@ -72,12 +77,14 @@ function getWorkerBase() {
     const searchRow = document.querySelector('.search-row');
     const ytBtn = $('youtube-btn');
     const layout = $('app-screen');
+    const playerBar = $('player-bar');
     if (yt) yt.hidden = true;
     if (tracks) tracks.hidden = false;
     if (searchRow) searchRow.style.display = '';
     if (ytBtn) ytBtn.classList.remove('active');
     if (layout) layout.classList.remove('youtube-mode');
     document.body.classList.remove('youtube-mode');
+    if (playerBar) playerBar.style.display = '';
   }
 
   function isYouTubeViewActive() {

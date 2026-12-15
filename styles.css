@@ -2452,3 +2452,17 @@ body.youtube-mode .brand-mark {
 body.youtube-mode #app-screen {
   background: transparent;
 }
+
+/* stronger YouTube-only view */
+body.youtube-mode #player-bar {
+  display: none !important;
+}
+
+#app-screen.youtube-mode #playlist-title {
+  display: block;
+  margin-bottom: 14px;
+}
+
+#app-screen.youtube-mode .tracks-panel {
+  min-height: 70vh;
+}
