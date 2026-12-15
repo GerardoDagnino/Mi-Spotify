@@ -1,4 +1,21 @@
-﻿const YOUTUBE_API_KEY = 'AIzaSyBwKIo9aS9gd8TeJvTWvooevXi4HtRRc8w';
+﻿const YOUTUBE_API_KEY_STORAGE = 'youtube_api_key_v1';
+
+function getYouTubeApiKey() {
+  try {
+    return String(localStorage.getItem(YOUTUBE_API_KEY_STORAGE) || '').trim();
+  } catch (error) {
+    return '';
+  }
+}
+
+function setYouTubeApiKey(value) {
+  const clean = String(value || '').trim();
+  try {
+    if (clean) localStorage.setItem(YOUTUBE_API_KEY_STORAGE, clean);
+    else localStorage.removeItem(YOUTUBE_API_KEY_STORAGE);
+  } catch (error) {}
+  return clean;
+}
 
 (() => {
   'use strict';
@@ -46,12 +63,15 @@
     const searchRow = document.querySelector('.search-row');
     const homeBtn = $('home-btn');
     const ytBtn = $('youtube-btn');
+    const layout = $('app-screen');
     if (tracks) tracks.hidden = true;
     if (yt) yt.hidden = false;
     if (title) title.textContent = 'YouTube';
     if (searchRow) searchRow.style.display = 'none';
     if (homeBtn) homeBtn.classList.remove('active');
     if (ytBtn) ytBtn.classList.add('active');
+    if (layout) layout.classList.add('youtube-mode');
+    document.body.classList.add('youtube-mode');
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
   }
 
@@ -60,10 +80,13 @@
     const yt = $('youtube-view');
     const searchRow = document.querySelector('.search-row');
     const ytBtn = $('youtube-btn');
+    const layout = $('app-screen');
     if (yt) yt.hidden = true;
     if (tracks) tracks.hidden = false;
     if (searchRow) searchRow.style.display = '';
     if (ytBtn) ytBtn.classList.remove('active');
+    if (layout) layout.classList.remove('youtube-mode');
+    document.body.classList.remove('youtube-mode');
   }
 
   function isYouTubeViewActive() {
@@ -165,6 +188,17 @@
       setStatus('Escribe algo para buscar videos.');
       return;
     }
+    const apiKey = getYouTubeApiKey();
+    if (!apiKey) {
+      const entered = window.prompt('Pega tu clave de API de YouTube (se guardará solo en este navegador):', '');
+      if (entered === null) return;
+      const saved = setYouTubeApiKey(entered);
+      if (!saved) {
+        setStatus('Falta la clave de API de YouTube para poder buscar.', true);
+        return;
+      }
+    }
+    const key = getYouTubeApiKey();
     state.lastQuery = query;
     setStatus('Buscando en YouTube…');
     renderResults([]);
@@ -172,7 +206,7 @@
     const url = 'https://www.googleapis.com/youtube/v3/search'
       + '?part=snippet&type=video&maxResults=12&videoEmbeddable=true&videoSyndicated=true&safeSearch=moderate'
       + '&q=' + encodeURIComponent(query)
-      + '&key=' + encodeURIComponent(YOUTUBE_API_KEY);
+      + '&key=' + encodeURIComponent(key);
 
     let response;
     try {

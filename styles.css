@@ -2389,3 +2389,70 @@ body.light .embed-card {
     align-items: stretch;
   }
 }
+
+/* YouTube mode: themed view that hides Spotify-only UI */
+#app-screen.youtube-mode {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+
+#app-screen.youtube-mode .playlists-panel {
+  display: none !important;
+}
+
+#app-screen.youtube-mode .tracks-panel {
+  background: linear-gradient(180deg, #2a0f0f 0%, #181212 45%, #141414 100%);
+  border-color: rgba(255, 70, 70, 0.18);
+}
+
+#app-screen.youtube-mode #playlist-title {
+  color: #ffffff;
+}
+
+#app-screen.youtube-mode #playlist-title::before {
+  content: '▶ ';
+  color: #ff3b3b;
+}
+
+#youtube-btn.active {
+  background: rgba(255, 0, 0, 0.16);
+  color: #ffffff;
+  border-left: 3px solid #ff2a2a;
+}
+
+#youtube-btn.active .home-nav-icon {
+  color: #ff3b3b;
+}
+
+#app-screen.youtube-mode .youtube-search-row input:focus {
+  border-color: rgba(255, 60, 60, 0.7);
+  box-shadow: 0 0 0 3px rgba(255, 0, 0, 0.14);
+}
+
+#app-screen.youtube-mode .youtube-card:hover {
+  background: rgba(255, 40, 40, 0.12);
+}
+
+#app-screen.youtube-mode #youtube-search-btn {
+  background: #ff2a2a;
+  color: #fff;
+}
+
+#app-screen.youtube-mode #youtube-search-btn:hover {
+  background: #ff4a4a;
+}
+
+body.youtube-mode .main-header {
+  background: linear-gradient(180deg, rgba(90, 0, 0, 0.55), rgba(18, 18, 18, 0.96));
+  border-bottom-color: rgba(255, 60, 60, 0.18);
+}
+
+body.youtube-mode .brand-mark {
+  background: #ff2a2a;
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(255, 0, 0, 0.25);
+}
+
+body.youtube-mode #app-screen {
+  background: transparent;
+}
