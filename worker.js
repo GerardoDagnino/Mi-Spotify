@@ -58,6 +58,9 @@ async function handle(request) {
   if (request.method === 'GET' && (path === '/artist-top' || path.endsWith('/artist-top'))) {
     return handleArtistTop(url);
   }
+  if (request.method === 'GET' && (path === '/youtube-search' || path.endsWith('/youtube-search'))) {
+    return handleYouTubeSearch(url);
+  }
 
   const target = url.searchParams.get('url');
   if (!target || !target.startsWith('https://api.spotify.com/')) {
@@ -202,4 +205,55 @@ async function handleSimplePost(request) {
   }
 
   return relay(response);
+}
+
+async function handleYouTubeSearch(url) {
+  const query = String(url.searchParams.get('q') || '').trim();
+  if (!query) {
+    return json({ error: { message: 'Falta el texto a buscar.' } }, 400);
+  }
+  const key = String(typeof YOUTUBE_API_KEY !== 'undefined' ? YOUTUBE_API_KEY : '').trim();
+  if (!key) {
+    return json({ error: { message: 'Falta configurar la clave de YouTube en el servidor.' } }, 500);
+  }
+
+  const yt = new URL('https://www.googleapis.com/youtube/v3/search');
+  yt.searchParams.set('part', 'snippet');
+  yt.searchParams.set('type', 'video');
+  yt.searchParams.set('maxResults', '12');
+  yt.searchParams.set('videoEmbeddable', 'true');
+  yt.searchParams.set('videoSyndicated', 'true');
+  yt.searchParams.set('safeSearch', 'moderate');
+  yt.searchParams.set('q', query);
+  yt.searchParams.set('key', key);
+
+  let response;
+  try {
+    response = await fetch(yt.toString(), { headers: { 'Accept': 'application/json' } });
+  } catch (error) {
+    return json({ error: { message: 'No se pudo conectar con YouTube: ' + error.message } }, 502);
+  }
+
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    return json({ error: { message: 'Respuesta inválida de YouTube.' } }, 502);
+  }
+
+  if (!response.ok) {
+    const reason = data && data.error && data.error.message ? data.error.message : ('HTTP ' + response.status);
+    return json({ error: { message: reason } }, response.status);
+  }
+
+  const items = (data.items || []).filter(item => item && item.id && item.id.videoId).map(item => ({
+    id: { videoId: item.id.videoId },
+    snippet: {
+      title: item.snippet && item.snippet.title || 'Video',
+      channelTitle: item.snippet && item.snippet.channelTitle || '',
+      thumbnails: item.snippet && item.snippet.thumbnails || {}
+    }
+  }));
+  return json({ items: items });
 }
