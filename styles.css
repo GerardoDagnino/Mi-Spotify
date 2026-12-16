@@ -2535,21 +2535,25 @@ body.youtube-mode {
 }
 
 .youtube-player-wrap.theater {
-  max-width: min(100%, 1400px);
+  max-width: 100%;
   width: 100%;
-  margin: 0 auto 12px;
+  margin: 0 auto 8px;
 }
 
 #app-screen.youtube-mode .tracks-panel.theater {
-  min-height: calc(100vh - 120px);
+  min-height: calc(100vh - 80px);
+  padding-top: 10px;
 }
 
 #app-screen.youtube-mode .tracks-panel.theater .youtube-player-host {
+  width: min(98vw, 1850px);
+  max-height: 90vh;
   aspect-ratio: 16 / 9;
+  margin: 0 auto;
 }
 
 @media (min-width: 1200px) {
   .youtube-player-wrap.theater {
-    max-width: 96vw;
+    max-width: 100%;
   }
 }

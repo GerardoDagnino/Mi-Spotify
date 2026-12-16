@@ -61,8 +61,8 @@ function getWorkerBase() {
   }
 
   function setRetryVisible(visible) {
-    const btn = $('youtube-retry-btn');
-    if (btn) btn.hidden = !visible;
+    // Reintento automático/UI de reintento: no se usa en YouTube (el botón de reintentar es solo de Spotify).
+    return;
   }
 
   function clearWatchdog() {
@@ -79,8 +79,8 @@ function getWorkerBase() {
       // -1 unstarted, 3 buffering, 5 cued are "stuck" states for our purpose
       if (state.lastPlayerState === 1) return;
       if (state.lastErrorCode) return;
-      setRetryVisible(true);
-      setStatus('El video está tardando en cargar. Puede estar bloqueado o lento en esta red. Usa "Reintentar" o "Diagnóstico".', true);
+      showDiag(buildDiagnosticText('timeout-sin-reproducir'));
+      setStatus('El video está tardando en cargar. Pulsa "Diagnóstico" para ver la causa probable (bloqueo de red/PC, restricción del video, etc.).', true);
     }, 12000);
   }
 
@@ -160,11 +160,13 @@ function getWorkerBase() {
     lines.push('api_load_failed: ' + state.apiLoadFailed);
     lines.push('user_agent: ' + navigator.userAgent);
     lines.push('');
-    lines.push('Posibles causas cuando "no termina de cargar":');
-    lines.push('- La red/PC del trabajo bloquea youtube.com, googlevideo.com o youtube-nocookie.com (el buscador sí funciona porque usa el Worker, pero el video se reproduce desde YouTube).');
-    lines.push('- El video tiene restricción de edad/región/inserción (código 101/150).');
-    lines.push('- Conexión lenta o filtrada para medios de video.');
-    lines.push('Prueba: abre este video en youtube.com en la misma PC; si tampoco carga, es bloqueo de red/PC.');
+    lines.push('Guía de lectura:');
+    lines.push('- player_error 101/150: el video NO permite inserción (o restricción de edad/región). No es tu página.');
+    lines.push('- player_error 100: video no disponible/privado/eliminado.');
+    lines.push('- player_error 5: fallo del reproductor HTML5 (a veces red/codec).');
+    lines.push('- player_error 2: ID/parámetro inválido.');
+    lines.push('- timeout-sin-reproducir y pruebas de red bloqueadas: la red/PC del trabajo bloquea dominios de video de YouTube (youtube.com / youtube-nocookie.com / i.ytimg.com / googlevideo). El buscador funciona porque va por el Worker; el video no.');
+    lines.push('- todo "ok" pero no reproduce: posible bloqueo solo al stream de video (googlevideo) o política del navegador/PC.');
     if (state.currentVideoId) {
       lines.push('enlace: https://www.youtube.com/watch?v=' + encodeURIComponent(state.currentVideoId));
     }
@@ -210,28 +212,7 @@ function getWorkerBase() {
     if (btn) btn.textContent = state.theater ? 'Salir de teatro' : 'Modo teatro';
   }
 
-  function retryCurrentVideo() {
-    if (!state.currentVideoId) return;
-    const id = state.currentVideoId;
-    const title = state.currentTitle;
-    setNowTitle(title);
-    setStatus('Reintentando...');
-    state.lastErrorCode = null;
-    state.lastPlayerState = null;
-    clearWatchdog();
-    showDiag('');
-
-    if (state.player && typeof state.player.loadVideoById === 'function') {
-      try {
-        state.player.loadVideoById(id);
-        armWatchdog(id);
-        return;
-      } catch (error) {}
-    }
-    state.playerReady = false;
-    state.player = null;
-    createOrLoadPlayer(id);
-  }
+  // Sin reintento automático/botón de reintento en YouTube: se usa Diagnóstico para ver la causa.
 
   function createOrLoadPlayer(videoId) {
     if (state.apiLoadFailed) {
@@ -255,7 +236,6 @@ function getWorkerBase() {
     const playlists = $('playlists');
     const theaterBtn = $('youtube-theater-btn');
     const diagnoseBtn = $('youtube-diagnose-btn');
-    const retryBtn = $('youtube-retry-btn');
     if (!btn || !searchBtn || !input) return;
 
     btn.addEventListener('click', () => {
@@ -293,7 +273,6 @@ function getWorkerBase() {
         showDiag(buildDiagnosticText('manual-error') + '\n\nError ejecutando diagnóstico: ' + (error && error.message ? error.message : error));
       });
     });
-    if (retryBtn) retryBtn.addEventListener('click', retryCurrentVideo);
 
     // Hide YouTube view when user navigates Spotify sections (without touching app.js)
     if (homeBtn) {
@@ -472,7 +451,6 @@ function getWorkerBase() {
       state.apiLoading = false;
       state.apiLoadFailed = true;
       setStatus('No se pudo cargar el reproductor de YouTube (puede estar bloqueado en esta red). La página sigue funcionando.', true);
-      setRetryVisible(true);
       showDiag(buildDiagnosticText('script-error'));
     };
     document.head.appendChild(script);
@@ -481,7 +459,6 @@ function getWorkerBase() {
       if (!state.playerReady && !state.apiLoadFailed && state.pendingVideoId) {
         if (!window.YT || !window.YT.Player) {
           setStatus('El reproductor de YouTube está tardando en cargar. Puede estar bloqueado en esta red.', true);
-          setRetryVisible(true);
           showDiag(buildDiagnosticText('api-timeout'));
         }
       }
@@ -536,7 +513,6 @@ function getWorkerBase() {
       state.playerReady = false;
       state.player = null;
       setStatus('No se pudo iniciar el reproductor de YouTube. Prueba con otro video.', true);
-      setRetryVisible(true);
       showDiag(buildDiagnosticText('player-create-error:' + (error && error.message ? error.message : error)));
     }
   }
@@ -546,13 +522,14 @@ function getWorkerBase() {
     clearWatchdog();
     state.playerReady = Boolean(state.player);
     let message = 'Este video no se puede reproducir aquí. Prueba con otro.';
-    if (code === 2) message = 'El video no es válido. Prueba con otro.';
-    else if (code === 5) message = 'El reproductor no pudo reproducir este video. Prueba con otro.';
-    else if (code === 100) message = 'Este video no está disponible. Prueba con otro.';
-    else if (code === 101 || code === 150) message = 'Este video no permite reproducción aquí (restringido o bloqueado para insertar). Prueba con otro.';
-    setStatus(message, true);
-    setRetryVisible(true);
-    showDiag(buildDiagnosticText('player-error:' + code));
+    let cause = '';
+    if (code === 2) { message = 'El video no es válido (ID/parámetro).'; cause = 'Solicitud inválida del reproductor.'; }
+    else if (code === 5) { message = 'El reproductor no pudo reproducir este video.'; cause = 'Error interno del reproductor HTML5 (a veces formato/codec/red).'; }
+    else if (code === 100) { message = 'Este video no está disponible.'; cause = 'Video eliminado o privado.'; }
+    else if (code === 101 || code === 150) { message = 'Este video no permite reproducción embebida aquí.'; cause = 'El dueño bloqueó la inserción o hay restricción de edad/región.'; }
+    else { cause = 'Error desconocido del reproductor.'; }
+    setStatus(message + ' Pulsa "Diagnóstico" para ver detalles.', true);
+    showDiag(buildDiagnosticText('player-error:' + code + '\ncausa_probable: ' + cause));
   }
 
   if (document.readyState === 'loading') {
