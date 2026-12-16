@@ -321,6 +321,18 @@ function closeLogoutModal() {
   if (logoutButton) logoutButton.focus();
 }
 
+function clearAppDataAndReload() {
+  try { sessionStorage.clear(); } catch (error) {}
+  try { localStorage.clear(); } catch (error) {}
+  try { apiGetCache.clear(); } catch (error) {}
+  location.replace(location.pathname + '?reset=' + Date.now());
+}
+
+function showResetModal() {
+  const ok = window.confirm('Esto borrará los datos guardados de esta página (sesión, caché y ajustes) y la reiniciará. ¿Continuar?');
+  if (ok) clearAppDataAndReload();
+}
+
 function finishLogout() {
   const spotifyLogout = window.open('https://accounts.spotify.com/en/logout', '_blank');
   logout();
@@ -1016,6 +1028,13 @@ async function showApp() {
     label.textContent = 'Tu cuenta';
     userArea.appendChild(label);
   }
+  const resetButton = document.createElement('button');
+  resetButton.type = 'button';
+  resetButton.className = 'small ghost';
+  resetButton.textContent = 'Reiniciar';
+  resetButton.title = 'Borra datos guardados de esta página y la reinicia';
+  resetButton.addEventListener('click', showResetModal);
+  userArea.appendChild(resetButton);
   const logoutButton = document.createElement('button');
   logoutButton.textContent = 'Salir';
   logoutButton.addEventListener('click', showLogoutModal);
@@ -1497,6 +1516,7 @@ async function loadAllAlbumItems(album, container) {
     container.textContent = 'Cargando álbum… ' + all.length + '/' + total;
     if (!data.next || rows.length < 50) break;
     offset += rows.length;
+    if (offset > 0) await sleep(250);
   }
   return all;
 }
@@ -1509,22 +1529,40 @@ async function loadAlbum(album) {
   currentContext = album.uri;
   document.getElementById('playlist-title').textContent = album.name + ' · Álbum';
   const container = document.getElementById('tracks');
-  container.textContent = 'Cargando álbum…';
+  const cacheKey = 'spotify_album_' + album.id;
+  const cached = cacheGet(cacheKey, []);
+  if (cached.length) {
+    renderAlbumTracks(cached, container, album, 'Mostrando copia guardada mientras se actualiza.');
+  } else {
+    container.textContent = 'Cargando álbum…';
+  }
   let rows = [];
   try {
     rows = await loadAllAlbumItems(album, container);
+    if (rows.length) cacheSet(cacheKey, rows);
+    renderAlbumTracks(rows, container, album);
   } catch (error) {
+    const fallback = rows.length ? rows : cached;
+    if (fallback.length) {
+      renderAlbumTracks(fallback, container, album, 'No se pudo actualizar el álbum (' + error.message + '). Mostrando copia guardada.');
+      return;
+    }
     container.innerHTML = '';
     showRetryNotice(container, 'No se pudo cargar el álbum: ' + error.message, () => loadAlbum(album));
-    return;
   }
+}
+
+function renderAlbumTracks(rows, container, album, retryMessage = '') {
   container.innerHTML = '';
+  if (retryMessage) {
+    showRetryNotice(container, retryMessage, () => loadAlbum(album));
+  }
   if (!rows.length) {
     container.textContent = 'Este álbum no tiene canciones disponibles.';
     return;
   }
   container.appendChild(createSection('Canciones del álbum'));
-  const albumUris = rows.map(track => track.uri);
+  const albumUris = rows.map(track => track.uri).filter(Boolean);
   rows.forEach((track, index) => {
     const enriched = {
       ...track,

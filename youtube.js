@@ -18,7 +18,13 @@ function getWorkerBase() {
     pendingVideoId: null,
     apiLoading: false,
     apiLoadFailed: false,
-    lastQuery: ''
+    lastQuery: '',
+    currentVideoId: '',
+    currentTitle: '',
+    theater: false,
+    lastErrorCode: null,
+    lastPlayerState: null,
+    watchdogTimer: null
   };
 
   function $(id) {
@@ -45,6 +51,37 @@ function getWorkerBase() {
   function setNowTitle(text) {
     const el = $('youtube-now-title');
     if (el) el.textContent = text || '';
+  }
+
+  function showDiag(text) {
+    const el = $('youtube-diag');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+
+  function setRetryVisible(visible) {
+    const btn = $('youtube-retry-btn');
+    if (btn) btn.hidden = !visible;
+  }
+
+  function clearWatchdog() {
+    if (state.watchdogTimer) {
+      clearTimeout(state.watchdogTimer);
+      state.watchdogTimer = null;
+    }
+  }
+
+  function armWatchdog(videoId) {
+    clearWatchdog();
+    state.watchdogTimer = setTimeout(() => {
+      if (state.currentVideoId !== videoId) return;
+      // -1 unstarted, 3 buffering, 5 cued are "stuck" states for our purpose
+      if (state.lastPlayerState === 1) return;
+      if (state.lastErrorCode) return;
+      setRetryVisible(true);
+      setStatus('El video está tardando en cargar. Puede estar bloqueado o lento en esta red. Usa "Reintentar" o "Diagnóstico".', true);
+    }, 12000);
   }
 
   function showYouTubeView() {
@@ -106,12 +143,119 @@ function getWorkerBase() {
     }
   }
 
+  function buildDiagnosticText(reason) {
+    const lines = [];
+    lines.push('Diagnóstico de YouTube');
+    lines.push('motivo: ' + (reason || 'manual'));
+    lines.push('videoId: ' + (state.currentVideoId || '(ninguno)'));
+    lines.push('titulo: ' + (state.currentTitle || '(ninguno)'));
+    lines.push('url pagina: ' + window.location.href);
+    lines.push('origin: ' + window.location.origin);
+    lines.push('online: ' + navigator.onLine);
+    lines.push('yt_iframe_api: ' + Boolean(window.YT && window.YT.Player));
+    lines.push('player_ready: ' + state.playerReady);
+    lines.push('player_state: ' + String(state.lastPlayerState));
+    lines.push('player_error: ' + String(state.lastErrorCode));
+    lines.push('api_loading: ' + state.apiLoading);
+    lines.push('api_load_failed: ' + state.apiLoadFailed);
+    lines.push('user_agent: ' + navigator.userAgent);
+    lines.push('');
+    lines.push('Posibles causas cuando "no termina de cargar":');
+    lines.push('- La red/PC del trabajo bloquea youtube.com, googlevideo.com o youtube-nocookie.com (el buscador sí funciona porque usa el Worker, pero el video se reproduce desde YouTube).');
+    lines.push('- El video tiene restricción de edad/región/inserción (código 101/150).');
+    lines.push('- Conexión lenta o filtrada para medios de video.');
+    lines.push('Prueba: abre este video en youtube.com en la misma PC; si tampoco carga, es bloqueo de red/PC.');
+    if (state.currentVideoId) {
+      lines.push('enlace: https://www.youtube.com/watch?v=' + encodeURIComponent(state.currentVideoId));
+    }
+    return lines.join('\n');
+  }
+
+  async function runDiagnostic() {
+    const base = buildDiagnosticText('manual');
+    showDiag(base + '\n\nProbando alcance de red...');
+    const tests = [
+      { name: 'youtube-nocookie (imagen)', url: 'https://www.youtube-nocookie.com/favicon.ico' },
+      { name: 'youtube.com (imagen)', url: 'https://www.youtube.com/favicon.ico' },
+      { name: 'i.ytimg.com (imagen)', url: 'https://i.ytimg.com/vi/' + encodeURIComponent(state.currentVideoId || 'dQw4w9WgXcQ') + '/default.jpg' }
+    ];
+    const results = [];
+    for (const t of tests) {
+      const r = await probeImage(t.url, 5000);
+      results.push('- ' + t.name + ': ' + r);
+    }
+    showDiag(base + '\n\nPruebas de red:\n' + results.join('\n'));
+  }
+
+  function probeImage(url, timeoutMs) {
+    return new Promise(resolve => {
+      const img = new Image();
+      let done = false;
+      const finish = (value) => { if (done) return; done = true; clearTimeout(timer); img.onload = null; img.onerror = null; resolve(value); };
+      const timer = setTimeout(() => finish('timeout/bloqueado'), timeoutMs);
+      img.onload = () => finish('ok');
+      img.onerror = () => finish('bloqueado/error');
+      img.referrerPolicy = 'no-referrer';
+      img.src = url + (url.includes('?') ? '&' : '?') + 'cb=' + Date.now();
+    });
+  }
+
+  function toggleTheater() {
+    state.theater = !state.theater;
+    const wrap = $('youtube-player-wrap');
+    const panel = document.querySelector('#app-screen.youtube-mode .tracks-panel');
+    const btn = $('youtube-theater-btn');
+    if (wrap) wrap.classList.toggle('theater', state.theater);
+    if (panel) panel.classList.toggle('theater', state.theater);
+    if (btn) btn.textContent = state.theater ? 'Salir de teatro' : 'Modo teatro';
+  }
+
+  function retryCurrentVideo() {
+    if (!state.currentVideoId) return;
+    const id = state.currentVideoId;
+    const title = state.currentTitle;
+    setNowTitle(title);
+    setStatus('Reintentando...');
+    state.lastErrorCode = null;
+    state.lastPlayerState = null;
+    clearWatchdog();
+    showDiag('');
+
+    if (state.player && typeof state.player.loadVideoById === 'function') {
+      try {
+        state.player.loadVideoById(id);
+        armWatchdog(id);
+        return;
+      } catch (error) {}
+    }
+    state.playerReady = false;
+    state.player = null;
+    createOrLoadPlayer(id);
+  }
+
+  function createOrLoadPlayer(videoId) {
+    if (state.apiLoadFailed) {
+      // allow retry after previous failure
+      state.apiLoadFailed = false;
+      state.apiLoading = false;
+    }
+    if (window.YT && window.YT.Player) {
+      createPlayer(videoId);
+    } else {
+      state.pendingVideoId = videoId;
+      loadYouTubeApi();
+    }
+  }
+
   function init() {
     const btn = $('youtube-btn');
     const searchBtn = $('youtube-search-btn');
     const input = $('youtube-search-input');
     const homeBtn = $('home-btn');
     const playlists = $('playlists');
+    const theaterBtn = $('youtube-theater-btn');
+    const diagnoseBtn = $('youtube-diagnose-btn');
+    const retryBtn = $('youtube-retry-btn');
     if (!btn || !searchBtn || !input) return;
 
     btn.addEventListener('click', () => {
@@ -142,6 +286,14 @@ function getWorkerBase() {
         });
       }
     });
+
+    if (theaterBtn) theaterBtn.addEventListener('click', toggleTheater);
+    if (diagnoseBtn) diagnoseBtn.addEventListener('click', () => {
+      runDiagnostic().catch(error => {
+        showDiag(buildDiagnosticText('manual-error') + '\n\nError ejecutando diagnóstico: ' + (error && error.message ? error.message : error));
+      });
+    });
+    if (retryBtn) retryBtn.addEventListener('click', retryCurrentVideo);
 
     // Hide YouTube view when user navigates Spotify sections (without touching app.js)
     if (homeBtn) {
@@ -265,14 +417,22 @@ function getWorkerBase() {
 
   function playVideo(videoId, title, channel) {
     if (!videoId) return;
+    state.currentVideoId = videoId;
+    state.currentTitle = (title || 'Video') + (channel ? ' — ' + channel : '');
+    state.lastErrorCode = null;
+    state.lastPlayerState = null;
+    clearWatchdog();
+    showDiag('');
+    setRetryVisible(false);
     const wrap = $('youtube-player-wrap');
     if (wrap) wrap.hidden = false;
-    setNowTitle((title || 'Video') + (channel ? ' — ' + channel : ''));
+    setNowTitle(state.currentTitle);
     setStatus('Cargando video…');
+    armWatchdog(videoId);
 
     if (state.apiLoadFailed) {
-      setStatus('No se pudo cargar el reproductor de YouTube en esta red/PC. La página sigue funcionando.', true);
-      return;
+      state.apiLoadFailed = false;
+      state.apiLoading = false;
     }
 
     if (state.playerReady && state.player && typeof state.player.loadVideoById === 'function') {
@@ -282,17 +442,12 @@ function getWorkerBase() {
         return;
       } catch (error) {
         console.error(error);
-        // fall through to recreate
+        state.playerReady = false;
+        state.player = null;
       }
     }
 
-    if (window.YT && window.YT.Player) {
-      createPlayer(videoId);
-      return;
-    }
-
-    state.pendingVideoId = videoId;
-    loadYouTubeApi();
+    createOrLoadPlayer(videoId);
   }
 
   function loadYouTubeApi() {
@@ -317,15 +472,17 @@ function getWorkerBase() {
       state.apiLoading = false;
       state.apiLoadFailed = true;
       setStatus('No se pudo cargar el reproductor de YouTube (puede estar bloqueado en esta red). La página sigue funcionando.', true);
+      setRetryVisible(true);
+      showDiag(buildDiagnosticText('script-error'));
     };
     document.head.appendChild(script);
 
-    // Safety timeout in case script is blocked silently
     setTimeout(() => {
       if (!state.playerReady && !state.apiLoadFailed && state.pendingVideoId) {
-        // still waiting; don't hard-fail, but inform
         if (!window.YT || !window.YT.Player) {
           setStatus('El reproductor de YouTube está tardando en cargar. Puede estar bloqueado en esta red.', true);
+          setRetryVisible(true);
+          showDiag(buildDiagnosticText('api-timeout'));
         }
       }
     }, 8000);
@@ -360,8 +517,17 @@ function getWorkerBase() {
             handlePlayerError(event && event.data);
           },
           onStateChange: function (event) {
+            state.lastPlayerState = event ? event.data : null;
             // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-            if (event && event.data === 1) setStatus('');
+            if (event && event.data === 1) {
+              clearWatchdog();
+              setStatus('');
+              setRetryVisible(false);
+            } else if (event && event.data === 3) {
+              armWatchdog(state.currentVideoId);
+            } else if (event && (event.data === -1 || event.data === 5)) {
+              armWatchdog(state.currentVideoId);
+            }
           }
         }
       });
@@ -370,10 +536,14 @@ function getWorkerBase() {
       state.playerReady = false;
       state.player = null;
       setStatus('No se pudo iniciar el reproductor de YouTube. Prueba con otro video.', true);
+      setRetryVisible(true);
+      showDiag(buildDiagnosticText('player-create-error:' + (error && error.message ? error.message : error)));
     }
   }
 
   function handlePlayerError(code) {
+    state.lastErrorCode = code;
+    clearWatchdog();
     state.playerReady = Boolean(state.player);
     let message = 'Este video no se puede reproducir aquí. Prueba con otro.';
     if (code === 2) message = 'El video no es válido. Prueba con otro.';
@@ -381,6 +551,8 @@ function getWorkerBase() {
     else if (code === 100) message = 'Este video no está disponible. Prueba con otro.';
     else if (code === 101 || code === 150) message = 'Este video no permite reproducción aquí (restringido o bloqueado para insertar). Prueba con otro.';
     setStatus(message, true);
+    setRetryVisible(true);
+    showDiag(buildDiagnosticText('player-error:' + code));
   }
 
   if (document.readyState === 'loading') {

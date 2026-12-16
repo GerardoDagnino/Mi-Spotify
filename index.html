@@ -91,11 +91,17 @@
             <input id="youtube-search-input" type="search" placeholder="Buscar videos en YouTube…" />
             <button id="youtube-search-btn">Buscar</button>
           </div>
+          <div class="youtube-toolbar">
+            <button id="youtube-theater-btn" class="small ghost" type="button">Modo teatro</button>
+            <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnóstico</button>
+            <button id="youtube-retry-btn" class="small ghost" type="button" hidden>Reintentar</button>
+          </div>
           <p id="youtube-status" class="youtube-status" hidden></p>
           <div id="youtube-player-wrap" class="youtube-player-wrap" hidden>
             <div id="youtube-player-host" class="youtube-player-host"></div>
           </div>
           <p id="youtube-now-title" class="youtube-now-title"></p>
+          <pre id="youtube-diag" class="youtube-diag" hidden></pre>
           <div id="youtube-results" class="youtube-results"></div>
         </div>
       </div>

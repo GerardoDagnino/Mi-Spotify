@@ -2493,3 +2493,31 @@ body.youtube-mode {
   background: rgba(28, 14, 14, 0.9);
   border-color: rgba(255, 70, 70, 0.16);
 }
+
+.youtube-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  flex-wrap: wrap;
+}
+
+.youtube-diag {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d8d8d8;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.youtube-player-wrap.theater {
+  max-width: 100%;
+}
+
+#app-screen.youtube-mode .tracks-panel.theater {
+  min-height: 85vh;
+}
