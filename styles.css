@@ -2537,7 +2537,7 @@ body.youtube-mode {
 }
 
 .youtube-player-wrap.theater {
-  width: min(100%, calc((100svh - 340px) * 16 / 9), 1200px);
+  width: min(100%, calc((100svh - 320px) * 16 / 9), 1320px);
   max-width: 100%;
   margin: 0 auto 8px;
 }
