@@ -2392,7 +2392,7 @@ body.light .embed-card {
 
 /* YouTube mode: themed view that hides Spotify-only UI */
 #app-screen.youtube-mode {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 #app-screen.youtube-mode .playlists-panel {
@@ -2419,6 +2419,8 @@ body.light .embed-card {
 #app-screen.youtube-mode .tracks-panel {
   background: linear-gradient(180deg, #2a0f0f 0%, #181212 45%, #141414 100%);
   border-color: rgba(255, 70, 70, 0.18);
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 #app-screen.youtube-mode #playlist-title {
@@ -2535,7 +2537,7 @@ body.youtube-mode {
 }
 
 .youtube-player-wrap.theater {
-  width: min(100%, calc((100svh - 360px) * 16 / 9), 1280px);
+  width: min(100%, calc((100svh - 340px) * 16 / 9), 1200px);
   max-width: 100%;
   margin: 0 auto 8px;
 }
