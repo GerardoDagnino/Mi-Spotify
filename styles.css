@@ -2391,6 +2391,26 @@ body.light .embed-card {
 }
 
 /* YouTube mode: themed view that hides Spotify-only UI */
+#app-screen.youtube-mode {
+  grid-template-columns: 1fr;
+}
+
+#app-screen.youtube-mode .playlists-panel {
+  position: static;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+#app-screen.youtube-mode .home-nav {
+  margin: 0;
+}
+
 #app-screen.youtube-mode .panel-title,
 #app-screen.youtube-mode #playlists {
   display: none !important;
@@ -2515,9 +2535,21 @@ body.youtube-mode {
 }
 
 .youtube-player-wrap.theater {
-  max-width: 100%;
+  max-width: min(100%, 1400px);
+  width: 100%;
+  margin: 0 auto 12px;
 }
 
 #app-screen.youtube-mode .tracks-panel.theater {
-  min-height: 85vh;
+  min-height: calc(100vh - 120px);
+}
+
+#app-screen.youtube-mode .tracks-panel.theater .youtube-player-host {
+  aspect-ratio: 16 / 9;
+}
+
+@media (min-width: 1200px) {
+  .youtube-player-wrap.theater {
+    max-width: 96vw;
+  }
 }
