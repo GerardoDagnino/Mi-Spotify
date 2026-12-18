@@ -145,62 +145,126 @@ function getWorkerBase() {
     }
   }
 
-  function buildDiagnosticText(reason) {
+  function playerStateLabel(value) {
+    const map = {
+      '-1': 'no iniciado',
+      '0': 'terminado',
+      '1': 'reproduciendo',
+      '2': 'pausado',
+      '3': 'cargando/buffering',
+      '5': 'video en cola'
+    };
+    const key = String(value);
+    return map[key] ? (key + ' (' + map[key] + ')') : key;
+  }
+
+  function playerErrorLabel(value) {
+    const map = {
+      '2': '2 (ID/parámetro inválido)',
+      '5': '5 (error del reproductor HTML5)',
+      '100': '100 (video no disponible/privado/eliminado)',
+      '101': '101 (no permite inserción/restricción)',
+      '150': '150 (no permite inserción/restricción)'
+    };
+    const key = String(value);
+    return map[key] ? map[key] : (key === 'null' ? 'ninguno' : key);
+  }
+
+  function buildDiagnosticText(reason, networkResults) {
     const lines = [];
-    lines.push('Diagnóstico de YouTube');
-    lines.push('motivo: ' + (reason || 'manual'));
-    lines.push('videoId: ' + (state.currentVideoId || '(ninguno)'));
-    lines.push('titulo: ' + (state.currentTitle || '(ninguno)'));
-    lines.push('url pagina: ' + window.location.href);
-    lines.push('origin: ' + window.location.origin);
-    lines.push('online: ' + navigator.onLine);
-    lines.push('yt_iframe_api: ' + Boolean(window.YT && window.YT.Player));
-    lines.push('player_ready: ' + state.playerReady);
-    lines.push('player_state: ' + String(state.lastPlayerState));
-    lines.push('player_error: ' + String(state.lastErrorCode));
-    lines.push('api_loading: ' + state.apiLoading);
-    lines.push('api_load_failed: ' + state.apiLoadFailed);
-    lines.push('user_agent: ' + navigator.userAgent);
+    const videoId = state.currentVideoId || '(ninguno)';
+    const title = state.currentTitle || '(ninguno)';
+    lines.push('=== DIAGNÓSTICO DE YOUTUBE (este video) ===');
     lines.push('');
-    lines.push('Guía de lectura:');
-    lines.push('- player_error 101/150: el video NO permite inserción (o restricción de edad/región). No es tu página.');
-    lines.push('- player_error 100: video no disponible/privado/eliminado.');
-    lines.push('- player_error 5: fallo del reproductor HTML5 (a veces red/codec).');
-    lines.push('- player_error 2: ID/parámetro inválido.');
-    lines.push('- timeout-sin-reproducir y pruebas de red bloqueadas: la red/PC del trabajo bloquea dominios de video de YouTube (youtube.com / youtube-nocookie.com / i.ytimg.com / googlevideo). El buscador funciona porque va por el Worker; el video no.');
-    lines.push('- todo "ok" pero no reproduce: posible bloqueo solo al stream de video (googlevideo) o política del navegador/PC.');
-    if (state.currentVideoId) {
-      lines.push('enlace: https://www.youtube.com/watch?v=' + encodeURIComponent(state.currentVideoId));
+    lines.push('Video probado');
+    lines.push('- Título: ' + title);
+    lines.push('- ID del video: ' + videoId);
+    lines.push('- Enlace: ' + (state.currentVideoId ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(state.currentVideoId) : '(ninguno)'));
+    lines.push('- Motivo del diagnóstico: ' + (reason || 'manual'));
+    lines.push('');
+    lines.push('Estado del reproductor');
+    lines.push('- Reproductor de YouTube cargado en la página: ' + (window.YT && window.YT.Player ? 'SÍ' : 'NO'));
+    lines.push('- Reproductor listo: ' + (state.playerReady ? 'SÍ' : 'NO'));
+    lines.push('- Estado del video: ' + playerStateLabel(state.lastPlayerState));
+    lines.push('- Error del reproductor: ' + playerErrorLabel(state.lastErrorCode));
+    lines.push('- API de YouTube cargando: ' + (state.apiLoading ? 'SÍ' : 'NO'));
+    lines.push('- Falló la carga de la API: ' + (state.apiLoadFailed ? 'SÍ' : 'NO'));
+    lines.push('');
+    lines.push('Conexión / página');
+    lines.push('- Navegador en línea: ' + (navigator.onLine ? 'SÍ' : 'NO'));
+    lines.push('- Página: ' + window.location.href);
+    lines.push('');
+    lines.push('Pruebas de red (para este intento)');
+    if (networkResults && networkResults.length) {
+      networkResults.forEach(r => lines.push('- ' + r.name + ': ' + r.result));
+    } else {
+      lines.push('- (aún no se ejecutaron)');
     }
+    lines.push('');
+    lines.push('Resultado probable');
+    lines.push(getProbableCause(networkResults));
+    lines.push('');
+    lines.push('Detalle técnico (por si hace falta)');
+    lines.push('- user_agent: ' + navigator.userAgent);
     return lines.join('\n');
   }
 
+  function getProbableCause(networkResults) {
+    const err = String(state.lastErrorCode);
+    if (err === '101' || err === '150') return '- Este video NO permite reproducción embebida (restricción del dueño/edad/región). No es falla de tu página.';
+    if (err === '100') return '- Este video no está disponible (privado/eliminado).';
+    if (err === '2') return '- ID/parámetro inválido para este video.';
+    if (err === '5') return '- Error del reproductor HTML5. Puede ser red/codec o bloqueo parcial.';
+    if (!networkResults || !networkResults.length) return '- Ejecuta el diagnóstico para ver las pruebas de red.';
+    const find = (needle) => networkResults.find(r => r.name.toLowerCase().indexOf(needle) !== -1);
+    const yt = find('youtube.com');
+    const nocookie = find('youtube-nocookie');
+    const thumb = find('miniatura');
+    const gstatic = find('gstatic/ytimg');
+    const gv = find('servidor de video');
+    const blocked = (r) => r && /NO FUNCIONA|BLOQUEADO|TIMEOUT/i.test(r.result);
+    const ok = (r) => r && /FUNCIONA/i.test(r.result);
+    if (blocked(yt) || blocked(nocookie) || blocked(thumb)) {
+      return '- La red/PC del trabajo está bloqueando dominios de YouTube. El buscador puede funcionar (usa el Worker), pero el video no. Pide desbloquear youtube.com, youtube-nocookie.com y i.ytimg.com.';
+    }
+    if (blocked(gv)) {
+      return '- Los dominios de YouTube cargan, pero el servidor de video (googlevideo.com) parece bloqueado/lento. Por eso algunos videos cargan y otros se quedan en espera. Esto depende de la red/PC del trabajo (no de la página).';
+    }
+    if (ok(yt) && ok(nocookie) && ok(thumb) && ok(gv) && state.lastPlayerState !== 1) {
+      return '- La red básica responde, pero el video no arrancó. Puede ser bloqueo intermitente de servidores de video (*.googlevideo.com), restricción temporal o política de la PC/red. Prueba el enlace del video en youtube.com en la misma PC para confirmar.';
+    }
+    return '- No se detectó una sola causa clara. Revisa las pruebas de red de arriba y prueba el enlace en youtube.com en la misma PC.';
+  }
+
   async function runDiagnostic(reason) {
-    const base = buildDiagnosticText(reason || 'manual');
-    showDiag(base + '\n\nProbando alcance de red...');
+    const baseReason = reason || 'manual';
+    showDiag(buildDiagnosticText(baseReason) + '\n\nProbando red... espera un momento.');
+    const videoId = state.currentVideoId || 'dQw4w9WgXcQ';
     const tests = [
-      { name: 'youtube-nocookie (favicon)', url: 'https://www.youtube-nocookie.com/favicon.ico' },
-      { name: 'youtube.com (favicon)', url: 'https://www.youtube.com/favicon.ico' },
-      { name: 'i.ytimg.com (miniatura)', url: 'https://i.ytimg.com/vi/' + encodeURIComponent(state.currentVideoId || 'dQw4w9WgXcQ') + '/default.jpg' },
-      { name: 'googlevideo.com (generate_204)', url: 'https://rr1---sn-googlevideo.com/generate_204' }
+      { name: 'youtube-nocookie.com (reproductor)', url: 'https://www.youtube-nocookie.com/favicon.ico' },
+      { name: 'youtube.com (sitio YouTube)', url: 'https://www.youtube.com/favicon.ico' },
+      { name: 'i.ytimg.com (miniatura del video)', url: 'https://i.ytimg.com/vi/' + encodeURIComponent(videoId) + '/default.jpg' },
+      { name: 'ytimg.com/gstatic (recursos)', url: 'https://www.gstatic.com/youtube/img/branding/favicon/favicon_144x144.png' },
+      { name: 'googlevideo.com (servidor de video)', url: 'https://rr1---sn-googlevideo.com/generate_204' },
+      { name: 'googlevideo.com (servidor alterno)', url: 'https://rr4---sn-googlevideo.com/generate_204' }
     ];
     const results = [];
     for (const t of tests) {
-      const r = await probeImage(t.url, 5000);
-      results.push('- ' + t.name + ': ' + r);
+      const r = await probeResource(t.url, 5000);
+      results.push({ name: t.name, result: r });
     }
-    showDiag(base + '\n\nPruebas de red:\n' + results.join('\n'));
+    showDiag(buildDiagnosticText(baseReason, results));
     setStatus('Diagnóstico listo. Copia el texto y envíamelo.', true);
   }
 
-  function probeImage(url, timeoutMs) {
+  function probeResource(url, timeoutMs) {
     return new Promise(resolve => {
       const img = new Image();
       let done = false;
       const finish = (value) => { if (done) return; done = true; clearTimeout(timer); img.onload = null; img.onerror = null; resolve(value); };
-      const timer = setTimeout(() => finish('timeout/bloqueado'), timeoutMs);
-      img.onload = () => finish('ok');
-      img.onerror = () => finish('bloqueado/error');
+      const timer = setTimeout(() => finish('NO FUNCIONA (timeout/bloqueado por red o PC)'), timeoutMs);
+      img.onload = () => finish('FUNCIONA');
+      img.onerror = () => finish('NO FUNCIONA (bloqueado o error de red)');
       img.referrerPolicy = 'no-referrer';
       img.src = url + (url.includes('?') ? '&' : '?') + 'cb=' + Date.now();
     });
