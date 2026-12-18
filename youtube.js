@@ -79,8 +79,10 @@ function getWorkerBase() {
       // -1 unstarted, 3 buffering, 5 cued are "stuck" states for our purpose
       if (state.lastPlayerState === 1) return;
       if (state.lastErrorCode) return;
-      showDiag(buildDiagnosticText('timeout-sin-reproducir'));
-      setStatus('El video está tardando en cargar. Pulsa "Diagnóstico" para ver la causa probable (bloqueo de red/PC, restricción del video, etc.).', true);
+      setStatus('El video está tardando en cargar. Ejecutando diagnóstico…', true);
+      runDiagnostic('timeout-sin-reproducir').catch(error => {
+        showDiag(buildDiagnosticText('timeout-sin-reproducir') + '\n\nError ejecutando diagnóstico: ' + (error && error.message ? error.message : error));
+      });
     }, 12000);
   }
 
@@ -173,13 +175,14 @@ function getWorkerBase() {
     return lines.join('\n');
   }
 
-  async function runDiagnostic() {
-    const base = buildDiagnosticText('manual');
+  async function runDiagnostic(reason) {
+    const base = buildDiagnosticText(reason || 'manual');
     showDiag(base + '\n\nProbando alcance de red...');
     const tests = [
-      { name: 'youtube-nocookie (imagen)', url: 'https://www.youtube-nocookie.com/favicon.ico' },
-      { name: 'youtube.com (imagen)', url: 'https://www.youtube.com/favicon.ico' },
-      { name: 'i.ytimg.com (imagen)', url: 'https://i.ytimg.com/vi/' + encodeURIComponent(state.currentVideoId || 'dQw4w9WgXcQ') + '/default.jpg' }
+      { name: 'youtube-nocookie (favicon)', url: 'https://www.youtube-nocookie.com/favicon.ico' },
+      { name: 'youtube.com (favicon)', url: 'https://www.youtube.com/favicon.ico' },
+      { name: 'i.ytimg.com (miniatura)', url: 'https://i.ytimg.com/vi/' + encodeURIComponent(state.currentVideoId || 'dQw4w9WgXcQ') + '/default.jpg' },
+      { name: 'googlevideo.com (generate_204)', url: 'https://rr1---sn-googlevideo.com/generate_204' }
     ];
     const results = [];
     for (const t of tests) {
@@ -187,6 +190,7 @@ function getWorkerBase() {
       results.push('- ' + t.name + ': ' + r);
     }
     showDiag(base + '\n\nPruebas de red:\n' + results.join('\n'));
+    setStatus('Diagnóstico listo. Copia el texto y envíamelo.', true);
   }
 
   function probeImage(url, timeoutMs) {
