@@ -1509,14 +1509,33 @@ async function loadAllAlbumItems(album, container) {
   let offset = 0;
   let total = 0;
   while (true) {
-    const data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=50&offset=' + offset);
+    let data = null;
+    let lastError = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=50&offset=' + offset, { attempts: 2, bypassCache: true });
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        const message = String(error && error.message || '');
+        if (/429|too many requests|rate limit/i.test(message)) {
+          const waitMs = Math.min(1500 * Math.pow(2, attempt), 10000);
+          container.textContent = 'Spotify está limitando solicitudes… reintentando (' + (attempt + 1) + '/5). ' + all.length + '/' + (total || '?');
+          await sleep(waitMs);
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!data) throw lastError || new Error('No se pudo cargar el álbum.');
     const rows = data.items || [];
     total = data.total || total || all.length;
     all.push(...rows);
     container.textContent = 'Cargando álbum… ' + all.length + '/' + total;
     if (!data.next || rows.length < 50) break;
     offset += rows.length;
-    if (offset > 0) await sleep(250);
+    await sleep(350);
   }
   return all;
 }
@@ -2144,11 +2163,16 @@ async function loadArtistAlbumTracks(artist, market, limit, albums) {
     const suffix = market ? '&market=' + encodeURIComponent(market) : '';
     const list = Array.isArray(albums) ? albums : await loadArtistAlbums(artist, market, 10);
     if (!list.length) return [];
-    const results = await Promise.all(list.slice(0, 5).map(album => (
-      api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=10' + suffix)
-        .then(albumTracks => ({ album, albumTracks }))
-        .catch(() => null)
-    )));
+    const results = [];
+    for (const album of list.slice(0, 4)) {
+      try {
+        const albumTracks = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=10' + suffix);
+        results.push({ album, albumTracks });
+      } catch (error) {
+        results.push(null);
+      }
+      await sleep(180);
+    }
     const tracks = [];
     const seen = new Set();
     results.forEach(result => {
@@ -2273,12 +2297,16 @@ function loadArtistTopTracks(artist, market, limit = 10) {
       let merged = mergeArtistTrackLists(limit, embedded, searched);
       if (merged.length >= limit) return merged;
 
-      const albums = await loadArtistAlbums(artist, market, 10);
+      const albums = await loadArtistAlbums(artist, market, 8);
       const albumTracks = await loadArtistAlbumTracks(artist, market, limit, albums);
       merged = mergeArtistTrackLists(limit, merged, albumTracks);
       if (merged.length >= limit) return merged;
 
-      const albumSearched = await Promise.all(albums.slice(0, 5).map(album => searchAlbumTracks(artist, album, market)));
+      const albumSearched = [];
+      for (const album of albums.slice(0, 3)) {
+        albumSearched.push(await searchAlbumTracks(artist, album, market));
+        await sleep(180);
+      }
       return mergeArtistTrackLists(limit, merged, ...albumSearched);
     })().catch(() => []);
     artistTopTracksCache.set(key, pending);
