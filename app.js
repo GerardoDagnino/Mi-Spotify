@@ -432,38 +432,64 @@ async function createPlaylist() {
   if (error) error.textContent = '';
   if (button) button.disabled = true;
   try {
-    let user = currentUser;
-    if (!user || !user.id) {
-      user = await api('/v1/me');
-      currentUser = user;
-    }
-    const payload = JSON.stringify({
+    const payload = {
       name: name,
       description: descInput ? descInput.value.trim() : '',
       public: !!(publicInput && publicInput.checked)
-    });
-    let created;
+    };
+    let created = null;
+    let lastError = null;
     try {
-      created = await api('/v1/users/' + encodeURIComponent(user.id) + '/playlists', {
+      created = await api('/v1/me/playlists', {
         method: 'POST',
-        body: payload
+        body: JSON.stringify(payload)
       });
-    } catch (error) {
-      if (!/404|405|not found|method/i.test(error.message || '')) throw error;
-      created = await api('/v1/me/playlists', { method: 'POST', body: payload });
+    } catch (err) {
+      lastError = err;
     }
+
+    if (!created) {
+      let user = currentUser;
+      if (!user || !user.id) {
+        try {
+          user = await api('/v1/me');
+          currentUser = user;
+        } catch (e) {
+          user = null;
+        }
+      }
+      if (user && user.id) {
+        try {
+          created = await api('/v1/users/' + encodeURIComponent(user.id) + '/playlists', {
+            method: 'POST',
+            body: JSON.stringify(payload)
+          });
+          lastError = null;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+    }
+
+    if (!created) throw lastError || new Error('No se pudo crear la playlist.');
+
     closeCreateModal();
     showToast('Playlist "' + name + '" creada.');
-    await loadPlaylists();
-    const selected = userPlaylists.find(item => item.id === (created && created.id));
-    if (selected) {
-      await loadTracks(selected);
+    try {
+      await loadPlaylists();
+      const selected = userPlaylists.find(item => item && item.id === (created && created.id));
+      if (selected) {
+        await loadTracks(selected);
+      }
+    } catch (refreshError) {
+      console.warn('Playlist creada, pero no se pudo refrescar la lista:', refreshError);
     }
   } catch (createError) {
-    if (/403|forbidden|scope|permiso/i.test(createError.message || '')) {
-      if (error) error.textContent = 'Tu sesión no tiene permiso para crear playlists. Cierra sesión y vuelve a entrar.';
-    } else if (error) {
-      error.textContent = createError.message || 'No se pudo crear la playlist.';
+    const message = String(createError && createError.message || 'No se pudo crear la playlist.');
+    if (/403|forbidden|scope|insufficient|permiso/i.test(message)) {
+      if (error) error.textContent = 'Spotify rechazó la creación (permiso/sesión). Cierra sesión y vuelve a entrar para renovar permisos, luego intenta de nuevo.';
+    } else {
+      if (error) error.textContent = message;
     }
   } finally {
     if (button) button.disabled = false;
