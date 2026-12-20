@@ -97,6 +97,8 @@ function getWorkerBase() {
   function showYouTubeView() {
     const tracks = $('tracks');
     const yt = $('youtube-view');
+    const ai = $('ai-view');
+    const aiBtn = $('ai-btn');
     const title = $('playlist-title');
     const searchRow = document.querySelector('.search-row');
     const homeBtn = $('home-btn');
@@ -105,6 +107,8 @@ function getWorkerBase() {
     const playerBar = $('player-bar');
     if (tracks) tracks.hidden = true;
     if (yt) yt.hidden = false;
+    if (ai) ai.hidden = true;
+    if (aiBtn) aiBtn.classList.remove('active');
     if (title) {
       title.textContent = 'YouTube';
       title.style.display = '';
