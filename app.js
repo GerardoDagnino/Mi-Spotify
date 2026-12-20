@@ -1288,12 +1288,36 @@ function activatePlaylistCard(id) {
   if (card) card.classList.add('active');
 }
 
+async function deletePlaylistFromLibrary(item, card) {
+  const name = (item && item.name) ? item.name : 'esta playlist';
+  const ok = confirm('¿Eliminar "' + name + '" de tu biblioteca?\n\nEsto la quita de tus playlists (dejar de seguirla).');
+  if (!ok) return;
+  try {
+    await api('/v1/playlists/' + encodeURIComponent(item.id) + '/followers', { method: 'DELETE' });
+    userPlaylists = (userPlaylists || []).filter(p => p.id !== item.id);
+    cacheSet('spotify_playlists', userPlaylists);
+    if (card && card.parentNode) card.parentNode.removeChild(card);
+    if (currentPlaylistId === item.id) {
+      currentPlaylistId = null;
+      currentPlaylist = null;
+      currentPlaylistTracks = [];
+      await loadHome();
+    }
+    setStatus('Playlist eliminada de tu biblioteca.', 1800);
+  } catch (error) {
+    console.error('No se pudo eliminar la playlist:', error);
+    const msg = (error && error.message) ? error.message : 'Error desconocido';
+    alert('No se pudo eliminar la playlist. ' + msg);
+  }
+}
+
 function createLibraryPlaylistCard(item) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'playlist-card';
-  button.dataset.playlistId = item.id;
-  button.title = item.name || 'Playlist';
+  const card = document.createElement('div');
+  card.className = 'playlist-card';
+  card.dataset.playlistId = item.id;
+  card.title = item.name || 'Playlist';
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
 
   const cover = document.createElement('span');
   cover.className = 'playlist-cover';
@@ -1318,12 +1342,31 @@ function createLibraryPlaylistCard(item) {
   meta.textContent = count ? count + ' canciones' : 'Playlist';
   copy.append(name, meta);
 
-  button.append(cover, copy);
-  button.addEventListener('click', () => {
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'playlist-delete-btn';
+  del.title = 'Eliminar playlist';
+  del.setAttribute('aria-label', 'Eliminar playlist');
+  del.textContent = '×';
+  del.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    deletePlaylistFromLibrary(item, card);
+  });
+
+  card.append(cover, copy, del);
+  card.addEventListener('click', () => {
     activatePlaylistCard(item.id);
     loadTracks(item);
   });
-  return button;
+  card.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activatePlaylistCard(item.id);
+      loadTracks(item);
+    }
+  });
+  return card;
 }
 
 async function loadPlaylists() {
