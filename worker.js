@@ -270,37 +270,81 @@ function isAllowedVideoHost(hostname) {
   return h === 'googlevideo.com' || h.endsWith('.googlevideo.com') || h === 'youtube.com' || h.endsWith('.youtube.com') || h === 'ytimg.com' || h.endsWith('.ytimg.com');
 }
 
+async function extractFromInnertube(id) {
+  const body = {
+    context: { client: { clientName: 'ANDROID', clientVersion: '19.09.37', androidSdkVersion: 30, hl: 'en', gl: 'US' } },
+    videoId: id,
+    contentCheckOk: true,
+    racyCheckOk: true
+  };
+  const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip' },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error('innertube HTTP ' + r.status);
+  const j = await r.json();
+  const status = j && j.playabilityStatus && j.playabilityStatus.status;
+  if (status && status !== 'OK') throw new Error('playability ' + status);
+  const sd = j.streamingData || {};
+  const formats = [].concat(Array.isArray(sd.formats)?sd.formats:[]).concat(Array.isArray(sd.adaptiveFormats)?sd.adaptiveFormats:[]);
+  const progressive = formats.filter(f => f && f.url && !f.signatureCipher && f.audioQuality && f.qualityLabel);
+  progressive.sort((a,b)=>(Number(b.bitrate)||0)-(Number(a.bitrate)||0));
+  let pick = progressive[0];
+  if (!pick) {
+    const any = formats.filter(f => f && f.url && !f.signatureCipher);
+    any.sort((a,b)=>(Number(b.bitrate)||0)-(Number(a.bitrate)||0));
+    pick = any[0];
+  }
+  if (!pick || !pick.url) throw new Error('sin url directa');
+  return { ok:true, url: pick.url, mimeType: pick.mimeType||'', quality: pick.qualityLabel||pick.quality||'', source:'innertube-android' };
+}
+
 async function handleYouTubeStream(url) {
   const id = String(url.searchParams.get('id') || '').trim();
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) {
-    return json({ error: { message: 'ID de video inválido.' } }, 400);
+    return json({ error: { message: 'ID de video invalido.' } }, 400);
   }
 
+  const errors = [];
+
+  // 1) Direct extraction from YouTube watch page (progressive url without signatureCipher)
+  try {
+    const direct = await extractFromYouTubeWatch(id);
+    if (direct && direct.url) return json(direct);
+  } catch (e) {
+    errors.push('youtube-watch: ' + (e && e.message ? e.message : 'error'));
+  }
+
+  // 2) Innertube player endpoint
+  try {
+    const it = await extractFromInnertube(id);
+    if (it && it.url) return json(it);
+  } catch (e) {
+    errors.push('innertube: ' + (e && e.message ? e.message : 'error'));
+  }
+
+  // 3) Piped instances fallback
   const instances = [
     'https://pipedapi.kavin.rocks',
     'https://pipedapi.reallyaweso.me',
-    'https://pipedapi.adminforge.de',
     'https://api.piped.private.coffee',
-    'https://pipedapi.in.projectsegfau.lt',
     'https://pipedapi.darkness.services',
-    'https://pipedapi.orangenet.cc'
+    'https://pipedapi.orangenet.cc',
+    'https://pipedapi.adminforge.de',
+    'https://pipedapi.in.projectsegfau.lt'
   ];
 
-  const errors = [];
   for (const base of instances) {
     try {
       const r = await fetch(base + '/streams/' + encodeURIComponent(id), {
         headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0' }
       });
-      if (!r.ok) {
-        errors.push(base + ' HTTP ' + r.status);
-        continue;
-      }
+      if (!r.ok) { errors.push(base + ' HTTP ' + r.status); continue; }
       const data = await r.json();
       const all = []
         .concat(Array.isArray(data.videoStreams) ? data.videoStreams : [])
         .concat(Array.isArray(data.audioStreams) ? data.audioStreams : []);
-      // Prefer progressive (audio+video) mp4
       const progressive = all.filter(s => s && s.url && !s.videoOnly && /mp4|webm/i.test(String(s.mimeType || s.format || '')));
       progressive.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
       const pick = progressive[0] || null;
@@ -312,7 +356,7 @@ async function handleYouTubeStream(url) {
       errors.push(base + ' error');
     }
   }
-  return json({ error: { message: 'No se pudo obtener un stream alternativo. ' + errors.slice(0, 3).join(' | ') } }, 502);
+  return json({ error: { message: 'No se pudo obtener un stream alternativo. ' + errors.slice(0, 5).join(' | ') } }, 502);
 }
 
 async function handleYouTubeVideo(request, url) {
@@ -345,4 +389,65 @@ async function handleYouTubeVideo(request, url) {
   if (!out.get('accept-ranges')) out.set('accept-ranges', 'bytes');
   out.set('Cache-Control', 'no-store');
   return new Response(upstream.body, { status: upstream.status, headers: out });
+}
+
+async function extractFromYouTubeWatch(id) {
+  // Try to extract a progressive (audio+video) URL from YouTube watch page.
+  // Works only for formats that expose a direct url (no signatureCipher).
+  const watchUrl = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id) + '&hl=en';
+  const r = await fetch(watchUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept-Language': 'en-US,en;q=0.9'
+    }
+  });
+  if (!r.ok) throw new Error('watch HTTP ' + r.status);
+  const html = await r.text();
+  let player = null;
+  const marker = 'ytInitialPlayerResponse = ';
+  const idx = html.indexOf(marker);
+  if (idx !== -1) {
+    const start = idx + marker.length;
+    // Find matching JSON object by brace counting
+    let depth = 0; let end = -1; let inStr = false; let esc = false;
+    for (let i = start; i < html.length; i++) {
+      const ch = html[i];
+      if (inStr) {
+        if (esc) { esc = false; continue; }
+        if (ch === '\\') { esc = true; continue; }
+        if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
+    }
+    if (end > start) {
+      try { player = JSON.parse(html.slice(start, end)); } catch (e) { player = null; }
+    }
+  }
+  if (!player) {
+    // fallback: try to find "streamingData"
+    const m = html.match(/"streamingData"\s*:\s*(\{.*?\})\s*,\s*"playbackTracking"/s);
+    if (m) {
+      try { player = { streamingData: JSON.parse(m[1]) }; } catch (e) {}
+    }
+  }
+  if (!player || !player.streamingData) throw new Error('sin streamingData');
+  const sd = player.streamingData;
+  const formats = []
+    .concat(Array.isArray(sd.formats) ? sd.formats : [])
+    .concat(Array.isArray(sd.adaptiveFormats) ? sd.adaptiveFormats : []);
+  // prefer progressive (has audio+video) with direct url
+  const progressive = formats.filter(f => f && f.url && !f.signatureCipher && f.audioQuality && f.qualityLabel);
+  progressive.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+  let pick = progressive[0];
+  if (!pick) {
+    // try any with url
+    const any = formats.filter(f => f && f.url && !f.signatureCipher);
+    any.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+    pick = any[0];
+  }
+  if (!pick || !pick.url) throw new Error('sin url directa (posible signatureCipher)');
+  return { ok: true, url: pick.url, mimeType: pick.mimeType || '', quality: pick.qualityLabel || pick.quality || '', source: 'youtube-watch' };
 }

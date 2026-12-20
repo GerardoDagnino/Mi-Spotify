@@ -24,7 +24,10 @@ function getWorkerBase() {
     theater: false,
     lastErrorCode: null,
     lastPlayerState: null,
-    watchdogTimer: null
+    watchdogTimer: null,
+    fallbackActive: false,
+    fallbackTriedFor: '',
+    fallbackVideoEl: null
   };
 
   function $(id) {
@@ -77,11 +80,16 @@ function getWorkerBase() {
     state.watchdogTimer = setTimeout(() => {
       if (state.currentVideoId !== videoId) return;
       // -1 unstarted, 3 buffering, 5 cued are "stuck" states for our purpose
-      if (state.lastPlayerState === 1) return;
+      if (state.lastPlayerState === 1 || state.fallbackActive) return;
       if (state.lastErrorCode) return;
-      setStatus('El video está tardando en cargar. Ejecutando diagnóstico…', true);
+      // Plan B automatico: intentar reproducir por el worker (evita bloqueo de googlevideo en la PC)
+      if (state.fallbackTriedFor !== videoId) {
+        attemptPlanB(videoId, 'timeout-sin-reproducir');
+        return;
+      }
+      setStatus('El video esta tardando en cargar. Ejecutando diagnostico.', true);
       runDiagnostic('timeout-sin-reproducir').catch(error => {
-        showDiag(buildDiagnosticText('timeout-sin-reproducir') + '\n\nError ejecutando diagnóstico: ' + (error && error.message ? error.message : error));
+        showDiag(buildDiagnosticText('timeout-sin-reproducir') + '\n\nError ejecutando diagnostico: ' + (error && error.message ? error.message : error));
       });
     }, 12000);
   }
@@ -462,19 +470,100 @@ function getWorkerBase() {
     });
   }
 
+  function stopFallbackVideo() {
+    state.fallbackActive = false;
+    if (state.fallbackVideoEl) {
+      try { state.fallbackVideoEl.pause(); } catch (e) {}
+      try { state.fallbackVideoEl.removeAttribute('src'); state.fallbackVideoEl.load(); } catch (e) {}
+      try { state.fallbackVideoEl.remove(); } catch (e) {}
+      state.fallbackVideoEl = null;
+    }
+  }
+
+  function workerProxyVideoUrl(mediaUrl) {
+    return getWorkerBase() + '/youtube-video?url=' + encodeURIComponent(mediaUrl);
+  }
+
+  async function attemptPlanB(videoId, reason) {
+    if (!videoId || state.fallbackTriedFor === videoId) return;
+    state.fallbackTriedFor = videoId;
+    clearWatchdog();
+    setStatus('Este video esta tardando/bloqueado. Intentando abrir por plan B (ruta alternativa)...');
+    showDiag(buildDiagnosticText('plan-b:' + (reason || 'auto')) + '\n\nPlan B: buscando stream alternativo por el worker...');
+    try {
+      const r = await fetch(getWorkerBase() + '/youtube-stream?id=' + encodeURIComponent(videoId), { method: 'GET' });
+      const text = await r.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!r.ok || !data || !data.url) {
+        const msg = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + r.status);
+        throw new Error(msg);
+      }
+      if (state.currentVideoId !== videoId) return; // user switched video
+
+      // Stop iframe player to avoid double audio
+      try { if (state.player && typeof state.player.stopVideo === 'function') state.player.stopVideo(); } catch (e) {}
+      try { if (state.player && typeof state.player.destroy === 'function') state.player.destroy(); } catch (e) {}
+      state.player = null;
+      state.playerReady = false;
+
+      const host = $('youtube-player-host');
+      if (!host) throw new Error('No existe el contenedor del reproductor.');
+      host.innerHTML = '';
+      const video = document.createElement('video');
+      video.id = 'youtube-fallback-video';
+      video.className = 'youtube-fallback-video';
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.src = workerProxyVideoUrl(data.url);
+      host.appendChild(video);
+      state.fallbackVideoEl = video;
+      state.fallbackActive = true;
+
+      video.addEventListener('playing', () => {
+        if (state.currentVideoId !== videoId) return;
+        clearWatchdog();
+        setStatus('Reproduciendo por plan B (ruta alternativa).');
+        showDiag(buildDiagnosticText('plan-b-ok:' + (data.source || 'worker')) + '\nfuente_stream: ' + (data.source || '') + '\ncalidad: ' + (data.quality || '') + '\ntipo: ' + (data.mimeType || ''));
+      });
+      video.addEventListener('waiting', () => {
+        if (state.currentVideoId !== videoId || !state.fallbackActive) return;
+        setStatus('Plan B: cargando video por ruta alternativa...');
+      });
+      video.addEventListener('error', () => {
+        if (state.currentVideoId !== videoId) return;
+        const mediaErr = video.error ? ('code=' + video.error.code) : 'desconocido';
+        setStatus('Plan B no pudo reproducir este video. (bloqueo/red/formato)', true);
+        showDiag(buildDiagnosticText('plan-b-video-error') + '\nmedia_error: ' + mediaErr + '\nfuente_stream: ' + (data.source || ''));
+      });
+
+      // Try to start playback (click/tap gesture already happened)
+      try { const p = video.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {}
+    } catch (error) {
+      console.error('Plan B YouTube error:', error);
+      setStatus('No se pudo abrir por plan B. Motivo: ' + (error && error.message ? error.message : error), true);
+      showDiag(buildDiagnosticText('plan-b-error') + '\n\nError plan B: ' + (error && error.message ? error.message : error));
+      runDiagnostic('plan-b-error').catch(() => {});
+    }
+  }
+
   function playVideo(videoId, title, channel) {
     if (!videoId) return;
+    stopFallbackVideo();
     state.currentVideoId = videoId;
-    state.currentTitle = (title || 'Video') + (channel ? ' — ' + channel : '');
+    state.currentTitle = (title || 'Video') + (channel ? ' - ' + channel : '');
     state.lastErrorCode = null;
     state.lastPlayerState = null;
+    state.fallbackTriedFor = '';
     clearWatchdog();
     showDiag('');
     setRetryVisible(false);
     const wrap = $('youtube-player-wrap');
     if (wrap) wrap.hidden = false;
     setNowTitle(state.currentTitle);
-    setStatus('Cargando video…');
+    setStatus('Cargando video.');
     armWatchdog(videoId);
 
     if (state.apiLoadFailed) {
