@@ -482,10 +482,8 @@ async function handleAIChat(request) {
     history.push({ role: 'user', parts: [{ text: prompt }] });
   }
 
-  const model = 'gemini-3.8-flash';
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
-
-  const payload = {
+  const models = ['gemini-3.8-flash', 'gemini-3-flash-preview'];
+  const payloadBase = {
     systemInstruction: {
       parts: [{ text: 'Eres un asistente util dentro de una pagina web personal. Responde en espanol, claro y directo. Si la pregunta necesita datos actuales de internet, usa la herramienta de busqueda de Google cuando este disponible y da una respuesta concreta.' }]
     },
@@ -494,27 +492,51 @@ async function handleAIChat(request) {
     generationConfig: { temperature: 0.5, maxOutputTokens: 900 }
   };
 
-  let r;
-  try {
-    r = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-  } catch (e) {
-    return json({ error: { message: 'No se pudo conectar con Gemini: ' + (e && e.message ? e.message : e) } }, 502);
+  let lastError = 'No se pudo obtener respuesta.';
+  let lastStatus = 502;
+  for (const model of models) {
+    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+    let r;
+    try {
+      r = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadBase)
+      });
+    } catch (e) {
+      lastError = 'No se pudo conectar con Gemini: ' + (e && e.message ? e.message : e);
+      lastStatus = 502;
+      continue;
+    }
+
+    const text = await r.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (e) { data = null; }
+
+    if (!r.ok) {
+      const msg = (data && data.error && data.error.message) ? data.error.message : ('Gemini HTTP ' + r.status);
+      lastError = msg;
+      lastStatus = r.status;
+      // try next model on model-not-found/quota-ish transient cases; quota may persist but worth trying
+      if (r.status === 404 || r.status === 429 || r.status === 503) continue;
+      return json({ error: { message: friendlyGeminiError(msg, r.status) } }, r.status);
+    }
+
+    const parts = (((data || {}).candidates || [])[0] || {}).content && (((data || {}).candidates || [])[0] || {}).content.parts || [];
+    const answer = parts.map(p => (p && p.text) ? p.text : '').join('').trim();
+    return json({ ok: true, model, answer: answer || 'Sin respuesta.' });
   }
 
-  const text = await r.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch (e) { data = null; }
+  return json({ error: { message: friendlyGeminiError(lastError, lastStatus) } }, lastStatus);
+}
 
-  if (!r.ok) {
-    const msg = (data && data.error && data.error.message) ? data.error.message : ('Gemini HTTP ' + r.status);
-    return json({ error: { message: msg } }, r.status);
+function friendlyGeminiError(msg, status) {
+  const m = String(msg || '');
+  if (/quota|rate.?limit|exceeded/i.test(m) || status === 429) {
+    return 'La API de Gemini no tiene cuota disponible ahora mismo (limite del plan/cuenta). Revisa tu plan y facturacion en AI Studio: https://aistudio.google.com/rate-limit';
   }
-
-  const parts = (((data || {}).candidates || [])[0] || {}).content && (((data || {}).candidates || [])[0] || {}).content.parts || [];
-  const answer = parts.map(p => (p && p.text) ? p.text : '').join('').trim();
-  return json({ ok: true, model, answer: answer || 'Sin respuesta.' });
+  if (/not found|no longer available/i.test(m) || status === 404) {
+    return 'El modelo de Gemini no esta disponible para esta clave/proyecto. (' + m + ')';
+  }
+  return m || 'Error al consultar Gemini.';
 }

@@ -2609,3 +2609,28 @@ body.ai-mode #ai-btn.active .home-nav-icon { color: #4da3ff; }
 body.ai-mode .panel-title h2 { color: #dcedff; }
 body.ai-mode #ai-new-chat-btn { border-color: rgba(77,163,255,0.35); color: #dcedff; }
 body.ai-mode #ai-new-chat-btn:hover { background: rgba(77,163,255,0.14); }
+
+/* AI mode: remove green background fully */
+body.ai-mode {
+  background: radial-gradient(circle at 15% -10%, #1a5fb4 0, transparent 38%),
+    radial-gradient(circle at 85% 0%, #0f3b73 0, transparent 42%),
+    #08121f !important;
+}
+body.ai-mode header {
+  background: rgba(6, 16, 30, 0.9);
+  border-bottom: 1px solid rgba(77, 163, 255, 0.12);
+}
+body.ai-mode .brand-mark {
+  background: linear-gradient(135deg, #1a8cff, #7ec8ff) !important;
+  color: #041a2e !important;
+  box-shadow: 0 0 0 6px rgba(77,163,255,0.12);
+}
+body.ai-mode .brand-eyebrow { color: #7ec8ff; }
+body.ai-mode #app-screen { background: linear-gradient(180deg, #0a2045 0%, #08121f 260px) !important; }
+body.ai-mode .tracks-panel { background: linear-gradient(180deg, #0c2a52 0%, #08121f 320px) !important; }
+body.ai-mode .playlists-panel { background: rgba(10, 22, 40, 0.92); }
+body.ai-mode #playlist-title { color: #dcedff; }
+body.ai-mode .search-row { display: none !important; }
+body.ai-mode #tracks { display: none !important; }
+body.ai-mode .eyebrow { color: #7ec8ff; }
+body.ai-mode #logout-btn { border-color: rgba(77,163,255,0.25); }
