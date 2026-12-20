@@ -2559,6 +2559,13 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
 
 async function loadHome() {
   if (typeof hideAIView === 'function') hideAIView();
+  document.body.classList.remove('ai-mode');
+  const aiLayout = document.getElementById('app-screen');
+  if (aiLayout) aiLayout.classList.remove('ai-mode');
+  const aiView = document.getElementById('ai-view'); if (aiView) aiView.hidden = true;
+  const tracksPanel = document.getElementById('tracks'); if (tracksPanel) { tracksPanel.hidden = false; tracksPanel.style.display = ''; }
+  const spotifySidebar = document.getElementById('spotify-sidebar'); if (spotifySidebar) spotifySidebar.hidden = false;
+  const aiSidebar = document.getElementById('ai-sidebar'); if (aiSidebar) aiSidebar.hidden = true;
   const token = ++homeViewToken;
   artistViewToken += 1;
   setHomeActive(true);

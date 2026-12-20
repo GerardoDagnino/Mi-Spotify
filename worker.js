@@ -482,7 +482,7 @@ async function handleAIChat(request) {
     history.push({ role: 'user', parts: [{ text: prompt }] });
   }
 
-  const model = 'gemini-2.0-flash';
+  const model = 'gemini-3.8-flash';
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
 
   const payload = {

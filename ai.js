@@ -1,7 +1,8 @@
 (() => {
   'use strict';
 
-  const state = { ready: false, busy: false, messages: [] };
+  const STORAGE_KEY = 'mi_spotify_ai_chats_v1';
+  const state = { ready: false, busy: false, chats: [], activeId: null };
 
   function $(id) { return document.getElementById(id); }
   function getWorkerBase() {
@@ -10,6 +11,63 @@
     } catch (e) {
       return 'https://flat-poetry-5513.gerardoangecala.workers.dev';
     }
+  }
+
+  function uid() { return 'c_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8); }
+  function now() { return Date.now(); }
+
+  function loadChats() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      state.chats = Array.isArray(arr) ? arr.filter(c => c && c.id) : [];
+    } catch (e) {
+      state.chats = [];
+    }
+    if (!state.chats.length) createChat('Nuevo chat', false);
+    if (!state.activeId || !state.chats.find(c => c.id === state.activeId)) {
+      state.activeId = state.chats[0].id;
+    }
+  }
+
+  function saveChats() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.chats.slice(0, 30))); } catch (e) {}
+  }
+
+  function activeChat() {
+    return state.chats.find(c => c.id === state.activeId) || state.chats[0] || null;
+  }
+
+  function createChat(name, shouldRender) {
+    const chat = { id: uid(), name: name || 'Nuevo chat', createdAt: now(), updatedAt: now(), messages: [] };
+    state.chats.unshift(chat);
+    state.activeId = chat.id;
+    saveChats();
+    if (shouldRender) { renderChatList(); renderMessages(); setStatus(''); }
+    return chat;
+  }
+
+  function deleteChat(id) {
+    const idx = state.chats.findIndex(c => c.id === id);
+    if (idx === -1) return;
+    state.chats.splice(idx, 1);
+    if (!state.chats.length) createChat('Nuevo chat', false);
+    if (state.activeId === id) state.activeId = state.chats[0].id;
+    saveChats();
+    renderChatList();
+    renderMessages();
+    setStatus('');
+  }
+
+  function renameActiveFromFirstMessage() {
+    const chat = activeChat();
+    if (!chat || chat.name !== 'Nuevo chat') return;
+    const first = (chat.messages || []).find(m => m.role === 'user');
+    if (!first) return;
+    chat.name = String(first.text || 'Nuevo chat').trim().slice(0, 32) || 'Nuevo chat';
+    chat.updatedAt = now();
+    saveChats();
+    renderChatList();
   }
 
   function setStatus(message, isError) {
@@ -25,15 +83,12 @@
     return Boolean(v && !v.hidden);
   }
 
-  function escapeHtml(s) {
-    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
   function renderMessages() {
     const box = $('ai-messages');
     if (!box) return;
     box.innerHTML = '';
-    const items = state.messages.length ? state.messages : [{ role: 'assistant', text: 'Hola, soy tu asistente IA. En que te ayudo?' }];
+    const chat = activeChat();
+    const items = (chat && chat.messages && chat.messages.length) ? chat.messages : [{ role: 'assistant', text: 'Hola, soy tu asistente IA. En que te ayudo?' }];
     items.forEach(m => {
       const row = document.createElement('div');
       row.className = 'ai-msg ' + (m.role === 'user' ? 'ai-msg-user' : 'ai-msg-bot');
@@ -44,6 +99,44 @@
       box.appendChild(row);
     });
     box.scrollTop = box.scrollHeight;
+  }
+
+  function renderChatList() {
+    const list = $('ai-chat-list');
+    if (!list) return;
+    list.innerHTML = '';
+    state.chats.forEach(chat => {
+      const item = document.createElement('div');
+      item.className = 'ai-chat-item' + (chat.id === state.activeId ? ' active' : '');
+      item.title = chat.name || 'Chat';
+
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'ai-chat-open';
+      open.textContent = chat.name || 'Chat';
+      open.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        state.activeId = chat.id;
+        saveChats();
+        renderChatList();
+        renderMessages();
+        setStatus('');
+      });
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ai-chat-delete';
+      del.title = 'Eliminar chat';
+      del.setAttribute('aria-label', 'Eliminar chat');
+      del.textContent = '×';
+      del.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        deleteChat(chat.id);
+      });
+
+      item.append(open, del);
+      list.appendChild(item);
+    });
   }
 
   function showAIView() {
@@ -57,6 +150,9 @@
     const aiBtn = $('ai-btn');
     const layout = $('app-screen');
     const playerBar = $('player-bar');
+    const spotifySidebar = $('spotify-sidebar');
+    const aiSidebar = $('ai-sidebar');
+
     if (tracks) { tracks.hidden = true; tracks.style.display = 'none'; }
     if (yt) yt.hidden = true;
     if (ai) ai.hidden = false;
@@ -69,7 +165,10 @@
     document.body.classList.remove('youtube-mode');
     document.body.classList.add('ai-mode');
     if (playerBar) playerBar.style.display = 'none';
+    if (spotifySidebar) spotifySidebar.hidden = true;
+    if (aiSidebar) aiSidebar.hidden = false;
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
+    renderChatList();
     renderMessages();
     const input = $('ai-input');
     if (input) try { input.focus(); } catch (e) {}
@@ -82,6 +181,8 @@
     const tracks = $('tracks');
     const searchRow = document.querySelector('.search-row');
     const playerBar = $('player-bar');
+    const spotifySidebar = $('spotify-sidebar');
+    const aiSidebar = $('ai-sidebar');
     if (ai) ai.hidden = true;
     if (aiBtn) aiBtn.classList.remove('active');
     if (layout) layout.classList.remove('ai-mode');
@@ -89,17 +190,25 @@
     if (tracks) { tracks.style.display = ''; tracks.hidden = false; }
     if (searchRow) searchRow.style.display = '';
     if (playerBar) playerBar.style.display = '';
+    if (spotifySidebar) spotifySidebar.hidden = false;
+    if (aiSidebar) aiSidebar.hidden = true;
   }
 
   async function ask() {
     if (state.busy) return;
     const input = $('ai-input');
     const btn = $('ai-send-btn');
+    const chat = activeChat();
+    if (!chat) return;
     const prompt = input ? String(input.value || '').trim() : '';
     if (!prompt) { setStatus('Escribe un mensaje.', true); return; }
 
-    state.messages.push({ role: 'user', text: prompt });
+    chat.messages.push({ role: 'user', text: prompt });
+    chat.updatedAt = now();
+    renameActiveFromFirstMessage();
     if (input) input.value = '';
+    saveChats();
+    renderChatList();
     renderMessages();
 
     state.busy = true;
@@ -107,8 +216,7 @@
     setStatus('Pensando...');
 
     try {
-      // send short history for context
-      const history = state.messages.slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text }));
+      const history = chat.messages.slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text }));
       const r = await fetch(getWorkerBase() + '/ai-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -121,13 +229,15 @@
         const msg = (data && data.error && data.error.message) ? data.error.message : ('Error HTTP ' + r.status);
         throw new Error(msg);
       }
-      state.messages.push({ role: 'assistant', text: data.answer || 'Sin respuesta.' });
+      chat.messages.push({ role: 'assistant', text: data.answer || 'Sin respuesta.' });
+      chat.updatedAt = now();
+      saveChats();
       setStatus('');
+      renderChatList();
       renderMessages();
     } catch (error) {
       console.error('AI chat error:', error);
       setStatus((error && error.message) ? error.message : 'No se pudo obtener respuesta.', true);
-      // remove last user message? keep it so user sees what they asked
     } finally {
       state.busy = false;
       if (btn) { btn.disabled = false; btn.textContent = 'Enviar'; }
@@ -135,7 +245,11 @@
   }
 
   function clearChat() {
-    state.messages = [];
+    const chat = activeChat();
+    if (!chat) return;
+    chat.messages = [];
+    chat.updatedAt = now();
+    saveChats();
     setStatus('');
     renderMessages();
   }
@@ -146,7 +260,12 @@
     const sendBtn = $('ai-send-btn');
     const input = $('ai-input');
     const clearBtn = $('ai-clear-btn');
+    const newChatBtn = $('ai-new-chat-btn');
     if (!aiBtn) return;
+
+    loadChats();
+    renderChatList();
+    renderMessages();
 
     aiBtn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -177,6 +296,7 @@
 
     if (sendBtn) sendBtn.addEventListener('click', ask);
     if (clearBtn) clearBtn.addEventListener('click', clearChat);
+    if (newChatBtn) newChatBtn.addEventListener('click', () => { createChat('Nuevo chat', true); const i=$('ai-input'); if(i) try{i.focus();}catch(e){} });
     if (input) {
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -187,7 +307,6 @@
     }
 
     state.ready = true;
-    renderMessages();
   }
 
   window.showAIView = showAIView;

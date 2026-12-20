@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=21" />
+  <link rel="stylesheet" href="styles.css?v=22" />
 </head>
 <body>
   <header>
@@ -61,7 +61,7 @@
     <section id="app-screen" hidden>
       <div class="playlists-panel">
         <button id="home-btn" class="home-nav active" type="button">
-          <span class="home-nav-icon" aria-hidden="true">⌂</span>
+          <span class="home-nav-icon" aria-hidden="true">&#8962;</span>
           <span>Inicio</span>
         </button>
         <button id="youtube-btn" class="home-nav" type="button">
@@ -72,14 +72,25 @@
           <span class="home-nav-icon" aria-hidden="true">&#10022;</span>
           <span>Modo IA</span>
         </button>
-        <div class="panel-title">
-          <h2>Playlist</h2>
-          <div class="panel-actions">
-            <button id="create-playlist-btn" class="small ghost" title="Crear una playlist nueva">Crear</button>
-            <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
+        <div id="spotify-sidebar" class="sidebar-section">
+          <div class="panel-title">
+            <h2>Playlist</h2>
+            <div class="panel-actions">
+              <button id="create-playlist-btn" class="small ghost" title="Crear una playlist nueva">Crear</button>
+              <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
+            </div>
           </div>
+          <div id="playlists"></div>
         </div>
-        <div id="playlists"></div>
+        <div id="ai-sidebar" class="sidebar-section" hidden>
+          <div class="panel-title">
+            <h2>Chats</h2>
+            <div class="panel-actions">
+              <button id="ai-new-chat-btn" class="small ghost" title="Crear un chat nuevo">Nuevo</button>
+            </div>
+          </div>
+          <div id="ai-chat-list" class="ai-chat-list"></div>
+        </div>
       </div>
       <div class="tracks-panel">
         <div class="search-row">
@@ -222,6 +233,6 @@
   <script src="app.js?v=68"></script>
   <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
-  <script src="ai.js?v=5"></script>
+  <script src="ai.js?v=6"></script>
 </body>
 </html>
