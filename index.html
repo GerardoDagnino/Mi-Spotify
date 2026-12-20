@@ -68,6 +68,10 @@
           <span class="home-nav-icon" aria-hidden="true">&#9655;</span>
           <span>YouTube</span>
         </button>
+        <button id="ai-btn" class="home-nav" type="button">
+          <span class="home-nav-icon" aria-hidden="true">&#10022;</span>
+          <span>Modo IA</span>
+        </button>
         <div class="panel-title">
           <h2>Playlist</h2>
           <div class="panel-actions">
@@ -102,6 +106,20 @@
           <p id="youtube-now-title" class="youtube-now-title"></p>
           <pre id="youtube-diag" class="youtube-diag" hidden></pre>
           <div id="youtube-results" class="youtube-results"></div>
+
+        <div id="ai-view" class="ai-view" hidden>
+          <div class="ai-card">
+            <p class="eyebrow">MODO IA</p>
+            <h3 class="ai-title">Pregunta lo que quieras</h3>
+            <p class="ai-sub">Respuestas con Gemini desde tu página. La clave se guarda en el Worker (no en la página).</p>
+            <div class="ai-input-row">
+              <textarea id="ai-input" class="ai-input" rows="3" placeholder="Escribe tu pregunta..."></textarea>
+              <button id="ai-send-btn" class="primary ai-send-btn" type="button">Preguntar</button>
+            </div>
+            <p id="ai-status" class="youtube-status" hidden></p>
+            <div id="ai-answer" class="ai-answer" aria-live="polite"></div>
+          </div>
+        </div>
         </div>
       </div>
     </section>
@@ -195,5 +213,6 @@
   <script src="app.js?v=68"></script>
   <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
+  <script src="ai.js?v=1"></script>
 </body>
 </html>

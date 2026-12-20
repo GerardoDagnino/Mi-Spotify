@@ -1462,6 +1462,7 @@ function renderPlaylistTracks(rows, container, playlist, retryMessage = '') {
 }
 
 async function loadTracks(playlist) {
+  if (typeof hideAIView === 'function') hideAIView();
   artistViewToken += 1;
   homeViewToken += 1;
   currentPlaylist = playlist;
@@ -2557,6 +2558,7 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
 }
 
 async function loadHome() {
+  if (typeof hideAIView === 'function') hideAIView();
   const token = ++homeViewToken;
   artistViewToken += 1;
   setHomeActive(true);

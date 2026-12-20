@@ -67,6 +67,9 @@ async function handle(request) {
   if (request.method === 'GET' && (path === '/youtube-video' || path.endsWith('/youtube-video'))) {
     return handleYouTubeVideo(request, url);
   }
+  if (request.method === 'POST' && (path === '/ai-chat' || path.endsWith('/ai-chat'))) {
+    return handleAIChat(request);
+  }
 
   const target = url.searchParams.get('url');
   if (!target || !target.startsWith('https://api.spotify.com/')) {
@@ -450,4 +453,51 @@ async function extractFromYouTubeWatch(id) {
   }
   if (!pick || !pick.url) throw new Error('sin url directa (posible signatureCipher)');
   return { ok: true, url: pick.url, mimeType: pick.mimeType || '', quality: pick.qualityLabel || pick.quality || '', source: 'youtube-watch' };
+}
+
+
+async function handleAIChat(request) {
+  // Gemini key is stored as Worker secret GEMINI_API_KEY (never in frontend)
+  const apiKey = (typeof GEMINI_API_KEY !== 'undefined' && GEMINI_API_KEY) ? String(GEMINI_API_KEY) : '';
+  if (!apiKey) {
+    return json({ error: { message: 'Falta configurar GEMINI_API_KEY en el Worker.' } }, 500);
+  }
+
+  let body;
+  try { body = await request.json(); } catch (e) { body = {}; }
+  const prompt = String(body && (body.prompt || body.message || body.q) || '').trim();
+  if (!prompt) return json({ error: { message: 'Escribe una pregunta.' } }, 400);
+  if (prompt.length > 4000) return json({ error: { message: 'La pregunta es muy larga (max 4000 caracteres).' } }, 400);
+
+  const model = 'gemini-2.0-flash';
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+
+  const payload = {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.5, maxOutputTokens: 700 }
+  };
+
+  let r;
+  try {
+    r = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) {
+    return json({ error: { message: 'No se pudo conectar con Gemini: ' + (e && e.message ? e.message : e) } }, 502);
+  }
+
+  const text = await r.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (e) { data = null; }
+
+  if (!r.ok) {
+    const msg = (data && data.error && data.error.message) ? data.error.message : ('Gemini HTTP ' + r.status);
+    return json({ error: { message: msg } }, r.status);
+  }
+
+  const parts = (((data || {}).candidates || [])[0] || {}).content && (((data || {}).candidates || [])[0] || {}).content.parts || [];
+  const answer = parts.map(p => (p && p.text) ? p.text : '').join('').trim();
+  return json({ ok: true, model, answer: answer || 'Sin respuesta.' });
 }

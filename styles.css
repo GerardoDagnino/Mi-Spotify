@@ -2553,3 +2553,17 @@ body.youtube-mode {
   aspect-ratio: 16 / 9;
   margin: 0 auto;
 }
+
+
+/* Modo IA */
+.ai-view { padding: 8px 4px 24px; }
+.ai-card { max-width: 860px; margin: 8px auto; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 22px; }
+.ai-title { margin: 6px 0 6px; font-size: 28px; }
+.ai-sub { margin: 0 0 16px; color: #cfcfcf; }
+.ai-input-row { display: flex; gap: 12px; align-items: flex-start; }
+.ai-input { flex: 1; min-height: 72px; resize: vertical; border-radius: 14px; border: 1px solid #3a3a3a; background: #1a1a1a; color: #fff; padding: 14px; font: inherit; }
+.ai-input:focus { outline: 2px solid #7c5cff; border-color: #7c5cff; }
+.ai-send-btn { min-width: 130px; }
+.ai-answer { margin-top: 16px; white-space: pre-wrap; line-height: 1.6; background: #141414; border: 1px solid #2d2d2d; border-radius: 14px; padding: 16px; min-height: 56px; }
+.ai-answer:empty::before { content: 'La respuesta aparecerá aquí.'; color: #8a8a8a; }
+@media (max-width: 700px) { .ai-input-row { flex-direction: column; } .ai-send-btn { width: 100%; } }
