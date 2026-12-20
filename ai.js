@@ -57,7 +57,7 @@
     const aiBtn = $('ai-btn');
     const layout = $('app-screen');
     const playerBar = $('player-bar');
-    if (tracks) tracks.hidden = true;
+    if (tracks) { tracks.hidden = true; tracks.style.display = 'none'; }
     if (yt) yt.hidden = true;
     if (ai) ai.hidden = false;
     if (title) { title.textContent = 'Modo IA'; title.style.display = ''; }
@@ -65,8 +65,9 @@
     if (homeBtn) homeBtn.classList.remove('active');
     if (ytBtn) ytBtn.classList.remove('active');
     if (aiBtn) aiBtn.classList.add('active');
-    if (layout) layout.classList.remove('youtube-mode');
+    if (layout) { layout.classList.remove('youtube-mode'); layout.classList.add('ai-mode'); }
     document.body.classList.remove('youtube-mode');
+    document.body.classList.add('ai-mode');
     if (playerBar) playerBar.style.display = 'none';
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
     renderMessages();
@@ -77,8 +78,13 @@
   function hideAIView() {
     const ai = $('ai-view');
     const aiBtn = $('ai-btn');
+    const layout = $('app-screen');
+    const tracks = $('tracks');
     if (ai) ai.hidden = true;
     if (aiBtn) aiBtn.classList.remove('active');
+    if (layout) layout.classList.remove('ai-mode');
+    document.body.classList.remove('ai-mode');
+    if (tracks) tracks.style.display = '';
   }
 
   async function ask() {
