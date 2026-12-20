@@ -38,7 +38,7 @@ header {
   width: 40px;
   height: 40px;
   border-radius: 13px;
-  background: linear-gradient(135deg, #1ed760 0%, #16c7a5 52%, #6d5efc 130%);
+  background: linear-gradient(135deg, #1ed760 0%, #19c95a 55%, #0f8f45 130%);
   color: #04150b;
   box-shadow: 0 8px 24px rgba(30, 215, 96, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   flex: 0 0 auto;

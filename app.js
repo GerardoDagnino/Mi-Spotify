@@ -2574,7 +2574,7 @@ async function loadHome() {
   currentPlaylistTracks = null;
   currentPlaylistTrackIds = new Set();
   resetSearchField();
-  document.getElementById('playlist-title').textContent = 'Inicio';
+  document.getElementById('playlist-title').textContent = 'Spotify';
   const container = document.getElementById('tracks');
   container.innerHTML = '';
   const home = document.createElement('div');
