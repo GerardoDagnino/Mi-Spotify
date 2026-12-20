@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const state = { ready: false, busy: false };
+  const state = { ready: false, busy: false, messages: [] };
 
   function $(id) { return document.getElementById(id); }
   function getWorkerBase() {
@@ -20,16 +20,30 @@
     el.classList.toggle('error', Boolean(isError));
   }
 
-  function setAnswer(text) {
-    const el = $('ai-answer');
-    if (!el) return;
-    el.textContent = text || '';
-    el.hidden = !text;
-  }
-
   function isActive() {
     const v = $('ai-view');
     return Boolean(v && !v.hidden);
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function renderMessages() {
+    const box = $('ai-messages');
+    if (!box) return;
+    box.innerHTML = '';
+    const items = state.messages.length ? state.messages : [{ role: 'assistant', text: 'Hola, soy tu asistente IA. En que te ayudo?' }];
+    items.forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'ai-msg ' + (m.role === 'user' ? 'ai-msg-user' : 'ai-msg-bot');
+      const bubble = document.createElement('div');
+      bubble.className = 'ai-msg-bubble';
+      bubble.textContent = m.text;
+      row.appendChild(bubble);
+      box.appendChild(row);
+    });
+    box.scrollTop = box.scrollHeight;
   }
 
   function showAIView() {
@@ -55,6 +69,9 @@
     document.body.classList.remove('youtube-mode');
     if (playerBar) playerBar.style.display = 'none';
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
+    renderMessages();
+    const input = $('ai-input');
+    if (input) try { input.focus(); } catch (e) {}
   }
 
   function hideAIView() {
@@ -69,18 +86,23 @@
     const input = $('ai-input');
     const btn = $('ai-send-btn');
     const prompt = input ? String(input.value || '').trim() : '';
-    if (!prompt) { setStatus('Escribe una pregunta.', true); return; }
+    if (!prompt) { setStatus('Escribe un mensaje.', true); return; }
+
+    state.messages.push({ role: 'user', text: prompt });
+    if (input) input.value = '';
+    renderMessages();
 
     state.busy = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Pensando...'; }
-    setStatus('Consultando a Gemini...');
-    setAnswer('');
+    setStatus('Pensando...');
 
     try {
+      // send short history for context
+      const history = state.messages.slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text }));
       const r = await fetch(getWorkerBase() + '/ai-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt })
+        body: JSON.stringify({ prompt, messages: history })
       });
       const text = await r.text();
       let data = null;
@@ -89,15 +111,23 @@
         const msg = (data && data.error && data.error.message) ? data.error.message : ('Error HTTP ' + r.status);
         throw new Error(msg);
       }
+      state.messages.push({ role: 'assistant', text: data.answer || 'Sin respuesta.' });
       setStatus('');
-      setAnswer(data.answer || 'Sin respuesta.');
+      renderMessages();
     } catch (error) {
       console.error('AI chat error:', error);
       setStatus((error && error.message) ? error.message : 'No se pudo obtener respuesta.', true);
+      // remove last user message? keep it so user sees what they asked
     } finally {
       state.busy = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Preguntar'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Enviar'; }
     }
+  }
+
+  function clearChat() {
+    state.messages = [];
+    setStatus('');
+    renderMessages();
   }
 
   function init() {
@@ -105,6 +135,7 @@
     const aiBtn = $('ai-btn');
     const sendBtn = $('ai-send-btn');
     const input = $('ai-input');
+    const clearBtn = $('ai-clear-btn');
     if (!aiBtn) return;
 
     aiBtn.addEventListener('click', (e) => {
@@ -135,6 +166,7 @@
     }, true);
 
     if (sendBtn) sendBtn.addEventListener('click', ask);
+    if (clearBtn) clearBtn.addEventListener('click', clearChat);
     if (input) {
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -145,6 +177,7 @@
     }
 
     state.ready = true;
+    renderMessages();
   }
 
   window.showAIView = showAIView;

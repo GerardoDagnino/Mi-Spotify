@@ -108,16 +108,25 @@
           <div id="youtube-results" class="youtube-results"></div>
 
         <div id="ai-view" class="ai-view" hidden>
-          <div class="ai-card">
-            <p class="eyebrow">MODO IA</p>
-            <h3 class="ai-title">Pregunta lo que quieras</h3>
-            <p class="ai-sub">Respuestas con Gemini desde tu página. La clave se guarda en el Worker (no en la página).</p>
-            <div class="ai-input-row">
-              <textarea id="ai-input" class="ai-input" rows="3" placeholder="Escribe tu pregunta..."></textarea>
-              <button id="ai-send-btn" class="primary ai-send-btn" type="button">Preguntar</button>
+          <div class="ai-card ai-chat-card">
+            <div class="ai-chat-header">
+              <div>
+                <p class="eyebrow">MODO IA</p>
+                <h3 class="ai-title">Chat con Gemini</h3>
+                <p class="ai-sub">Preguntame lo que quieras. Puede usar busqueda web para responder mejor.</p>
+              </div>
+              <button id="ai-clear-btn" class="small ghost" type="button">Limpiar chat</button>
+            </div>
+            <div id="ai-messages" class="ai-messages" aria-live="polite">
+              <div class="ai-msg ai-msg-bot">
+                <div class="ai-msg-bubble">Hola, soy tu asistente IA. En que te ayudo?</div>
+              </div>
             </div>
             <p id="ai-status" class="youtube-status" hidden></p>
-            <div id="ai-answer" class="ai-answer" aria-live="polite"></div>
+            <div class="ai-input-row">
+              <textarea id="ai-input" class="ai-input" rows="2" placeholder="Escribe un mensaje..."></textarea>
+              <button id="ai-send-btn" class="primary ai-send-btn" type="button">Enviar</button>
+            </div>
           </div>
         </div>
         </div>
@@ -213,6 +222,6 @@
   <script src="app.js?v=68"></script>
   <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
-  <script src="ai.js?v=1"></script>
+  <script src="ai.js?v=2"></script>
 </body>
 </html>

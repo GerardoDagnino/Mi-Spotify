@@ -469,12 +469,29 @@ async function handleAIChat(request) {
   if (!prompt) return json({ error: { message: 'Escribe una pregunta.' } }, 400);
   if (prompt.length > 4000) return json({ error: { message: 'La pregunta es muy larga (max 4000 caracteres).' } }, 400);
 
+  // Optional conversation history from frontend (kept small)
+  const incoming = Array.isArray(body && body.messages) ? body.messages : [];
+  const history = incoming.slice(-10).map(m => {
+    const role = (m && m.role === 'user') ? 'user' : 'model';
+    const text = String(m && (m.text || m.content) || '').trim();
+    return text ? { role, parts: [{ text }] } : null;
+  }).filter(Boolean);
+
+  // Ensure last message is the current prompt
+  if (!history.length || history[history.length - 1].role !== 'user' || history[history.length - 1].parts[0].text !== prompt) {
+    history.push({ role: 'user', parts: [{ text: prompt }] });
+  }
+
   const model = 'gemini-2.0-flash';
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
 
   const payload = {
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.5, maxOutputTokens: 700 }
+    systemInstruction: {
+      parts: [{ text: 'Eres un asistente util dentro de una pagina web personal. Responde en espanol, claro y directo. Si la pregunta necesita datos actuales de internet, usa la herramienta de busqueda de Google cuando este disponible y da una respuesta concreta.' }]
+    },
+    contents: history,
+    tools: [{ google_search: {} }],
+    generationConfig: { temperature: 0.5, maxOutputTokens: 900 }
   };
 
   let r;
