@@ -61,6 +61,12 @@ async function handle(request) {
   if (request.method === 'GET' && (path === '/youtube-search' || path.endsWith('/youtube-search'))) {
     return handleYouTubeSearch(url);
   }
+  if (request.method === 'GET' && (path === '/youtube-stream' || path.endsWith('/youtube-stream'))) {
+    return handleYouTubeStream(url);
+  }
+  if (request.method === 'GET' && (path === '/youtube-video' || path.endsWith('/youtube-video'))) {
+    return handleYouTubeVideo(request, url);
+  }
 
   const target = url.searchParams.get('url');
   if (!target || !target.startsWith('https://api.spotify.com/')) {
@@ -256,4 +262,87 @@ async function handleYouTubeSearch(url) {
     }
   }));
   return json({ items: items });
+}
+
+// --- YouTube plan B (proxy de video cuando googlevideo está bloqueado) ---
+function isAllowedVideoHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'googlevideo.com' || h.endsWith('.googlevideo.com') || h === 'youtube.com' || h.endsWith('.youtube.com') || h === 'ytimg.com' || h.endsWith('.ytimg.com');
+}
+
+async function handleYouTubeStream(url) {
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) {
+    return json({ error: { message: 'ID de video inválido.' } }, 400);
+  }
+
+  const instances = [
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.reallyaweso.me',
+    'https://pipedapi.adminforge.de',
+    'https://api.piped.private.coffee',
+    'https://pipedapi.in.projectsegfau.lt',
+    'https://pipedapi.darkness.services',
+    'https://pipedapi.orangenet.cc'
+  ];
+
+  const errors = [];
+  for (const base of instances) {
+    try {
+      const r = await fetch(base + '/streams/' + encodeURIComponent(id), {
+        headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0' }
+      });
+      if (!r.ok) {
+        errors.push(base + ' HTTP ' + r.status);
+        continue;
+      }
+      const data = await r.json();
+      const all = []
+        .concat(Array.isArray(data.videoStreams) ? data.videoStreams : [])
+        .concat(Array.isArray(data.audioStreams) ? data.audioStreams : []);
+      // Prefer progressive (audio+video) mp4
+      const progressive = all.filter(s => s && s.url && !s.videoOnly && /mp4|webm/i.test(String(s.mimeType || s.format || '')));
+      progressive.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      const pick = progressive[0] || null;
+      if (pick && pick.url) {
+        return json({ ok: true, url: pick.url, mimeType: pick.mimeType || '', quality: pick.quality || '', source: base });
+      }
+      errors.push(base + ' sin stream utilizable');
+    } catch (e) {
+      errors.push(base + ' error');
+    }
+  }
+  return json({ error: { message: 'No se pudo obtener un stream alternativo. ' + errors.slice(0, 3).join(' | ') } }, 502);
+}
+
+async function handleYouTubeVideo(request, url) {
+  const target = String(url.searchParams.get('url') || '').trim();
+  let parsed;
+  try { parsed = new URL(target); } catch (e) { return new Response('Bad url', { status: 400, headers: CORS }); }
+  if (parsed.protocol !== 'https:' || !isAllowedVideoHost(parsed.hostname)) {
+    return new Response('Host no permitido', { status: 403, headers: CORS });
+  }
+
+  const headers = new Headers();
+  const range = request.headers.get('Range') || request.headers.get('range');
+  if (range) headers.set('Range', range);
+  headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36');
+  headers.set('Accept', '*/*');
+
+  let upstream;
+  try {
+    upstream = await fetch(parsed.toString(), { method: 'GET', headers, redirect: 'follow' });
+  } catch (e) {
+    return json({ error: { message: 'No se pudo conectar al servidor de video: ' + e.message } }, 502);
+  }
+
+  const out = new Headers(CORS);
+  const copy = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag'];
+  for (const name of copy) {
+    const v = upstream.headers.get(name);
+    if (v) out.set(name, v);
+  }
+  if (!out.get('accept-ranges')) out.set('accept-ranges', 'bytes');
+  out.set('Cache-Control', 'no-store');
+  return new Response(upstream.body, { status: upstream.status, headers: out });
 }
