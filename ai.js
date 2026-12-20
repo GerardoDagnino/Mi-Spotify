@@ -80,11 +80,15 @@
     const aiBtn = $('ai-btn');
     const layout = $('app-screen');
     const tracks = $('tracks');
+    const searchRow = document.querySelector('.search-row');
+    const playerBar = $('player-bar');
     if (ai) ai.hidden = true;
     if (aiBtn) aiBtn.classList.remove('active');
     if (layout) layout.classList.remove('ai-mode');
     document.body.classList.remove('ai-mode');
     if (tracks) { tracks.style.display = ''; tracks.hidden = false; }
+    if (searchRow) searchRow.style.display = '';
+    if (playerBar) playerBar.style.display = '';
   }
 
   async function ask() {

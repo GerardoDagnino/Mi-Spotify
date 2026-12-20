@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=20" />
+  <link rel="stylesheet" href="styles.css?v=21" />
 </head>
 <body>
   <header>
@@ -92,12 +92,12 @@
         <div id="tracks"></div>
         <div id="youtube-view" class="youtube-view" hidden>
           <div class="youtube-search-row">
-            <input id="youtube-search-input" type="search" placeholder="Buscar videos en YouTube…" />
+            <input id="youtube-search-input" type="search" placeholder="Buscar videos en YouTube..." />
             <button id="youtube-search-btn">Buscar</button>
           </div>
           <div class="youtube-toolbar">
             <button id="youtube-theater-btn" class="small ghost" type="button">Modo teatro</button>
-            <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnóstico</button>
+            <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnostico</button>
           </div>
           <p id="youtube-status" class="youtube-status" hidden></p>
           <div id="youtube-player-wrap" class="youtube-player-wrap" hidden>
@@ -106,6 +106,7 @@
           <p id="youtube-now-title" class="youtube-now-title"></p>
           <pre id="youtube-diag" class="youtube-diag" hidden></pre>
           <div id="youtube-results" class="youtube-results"></div>
+        </div>
 
         <div id="ai-view" class="ai-view" hidden>
           <div class="ai-card ai-chat-card">
@@ -128,7 +129,6 @@
               <button id="ai-send-btn" class="primary ai-send-btn" type="button">Enviar</button>
             </div>
           </div>
-        </div>
         </div>
       </div>
     </section>
@@ -222,6 +222,6 @@
   <script src="app.js?v=68"></script>
   <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
-  <script src="ai.js?v=4"></script>
+  <script src="ai.js?v=5"></script>
 </body>
 </html>
