@@ -84,7 +84,7 @@
     if (aiBtn) aiBtn.classList.remove('active');
     if (layout) layout.classList.remove('ai-mode');
     document.body.classList.remove('ai-mode');
-    if (tracks) tracks.style.display = '';
+    if (tracks) { tracks.style.display = ''; tracks.hidden = false; }
   }
 
   async function ask() {
