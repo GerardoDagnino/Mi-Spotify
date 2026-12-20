@@ -2573,11 +2573,14 @@ body.youtube-mode {
 .ai-input:focus { outline: 2px solid #4da3ff; border-color: #4da3ff; }
 .ai-send-btn { min-width: 120px; height: 48px; background: #1f8fff !important; color: #fff !important; }
 .ai-send-btn:hover { background: #4daaff !important; }
-#ai-btn.active, #ai-btn:hover { color: #7ec8ff; }
-body.ai-mode #app-screen { background: linear-gradient(180deg, #0a1f3a 0%, #121212 220px) !important; }
-body.ai-mode .tracks-panel { background: linear-gradient(180deg, #0d2747 0%, #121212 260px); }
+#ai-btn.active, #ai-btn:hover { color: #7ec8ff; background: rgba(77, 163, 255, 0.12); }
+#ai-btn.active .home-nav-icon { color: #4da3ff; }
+body.ai-mode #app-screen { background: linear-gradient(180deg, #0a2045 0%, #121212 260px) !important; }
+body.ai-mode .tracks-panel { background: linear-gradient(180deg, #0c2a52 0%, #121212 300px) !important; }
 body.ai-mode #tracks { display: none !important; }
 body.ai-mode .search-row { display: none !important; }
 body.ai-mode #playlist-title { color: #dcedff; }
 body.ai-mode .eyebrow { color: #7ec8ff; }
+body.ai-mode .ai-send-btn { background: #1a8cff !important; box-shadow: 0 6px 18px rgba(26,140,255,0.35); }
+body.ai-mode .ai-send-btn:hover { background: #4daaff !important; }
 @media (max-width: 700px) { .ai-input-row { flex-direction: column; align-items: stretch; } .ai-send-btn { width: 100%; } .ai-chat-header { flex-direction: column; } .ai-msg-bubble { max-width: 92%; } .ai-chat-card { min-height: calc(100vh - 170px); } }
