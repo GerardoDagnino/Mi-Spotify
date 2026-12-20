@@ -5,8 +5,8 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(circle at 15% -10%, #1f6b3a 0, transparent 38%),
-    radial-gradient(circle at 85% 0%, #17324d 0, transparent 34%), #0c0c0c;
+  background: radial-gradient(circle at 15% -10%, #1f7a43 0, transparent 38%),
+    radial-gradient(circle at 85% 0%, #0f4d2a 0, transparent 34%), #0b120d;
   color: #ffffff;
   font-family: Inter, "Segoe UI", Arial, Helvetica, sans-serif;
   padding-bottom: 112px;
@@ -1372,7 +1372,7 @@ input[type="range"]::-moz-range-thumb {
   overflow: hidden;
   background:
     radial-gradient(circle at 10% 10%, rgba(30, 215, 96, 0.38), transparent 45%),
-    radial-gradient(circle at 90% 100%, rgba(120, 80, 220, 0.25), transparent 42%),
+    radial-gradient(circle at 90% 100%, rgba(30, 185, 96, 0.18), transparent 42%),
     linear-gradient(135deg, #143d2b, #1d1d1d 58%, #251b34);
   box-shadow: 0 22px 50px rgba(0, 0, 0, 0.28);
 }
@@ -1514,7 +1514,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .home-media-card--station .home-media-badge {
-  background: rgba(120, 80, 220, 0.92);
+  background: rgba(20, 140, 70, 0.92);
 }
 
 .home-media-card--artist .home-media-badge {
@@ -1679,7 +1679,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 16px 18px;
   border-radius: 14px;
   border: 1px solid rgba(30, 215, 96, 0.3);
-  background: linear-gradient(135deg, rgba(30, 215, 96, 0.16), rgba(120, 80, 220, 0.12));
+  background: linear-gradient(135deg, rgba(30, 215, 96, 0.16), rgba(30, 185, 96, 0.10));
 }
 
 .home-scope-notice > div {
