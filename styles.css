@@ -456,20 +456,23 @@ button.ghost:hover {
 }
 
 .home-nav-icon {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 30px;
   height: 30px;
+  min-width: 30px;
   border-radius: 8px;
   background: #1ed760;
   color: #000000;
   font-size: 19px;
   line-height: 1;
+  flex: 0 0 30px;
 }
-
-.home-nav.active .home-nav-icon {
-  background: #ffffff;
-}
+.home-nav-icon svg { display: block; width: 22px; height: 22px; }
+.home-nav-icon--spotify { background: transparent !important; color: #1ed760; box-shadow: none; }
+.home-nav.active .home-nav-icon { background: #ffffff; }
+.home-nav.active .home-nav-icon--spotify { background: transparent !important; color: #1ed760; }
 
 .playlist-card {
   display: flex;
@@ -2639,5 +2642,4 @@ body.ai-mode #logout-btn { border-color: rgba(77,163,255,0.25); }
 .playlist-card { position: relative; }
 .playlist-delete-btn { margin-left: auto; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); color: #d6d6d6; font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 8px; border-radius: 8px; flex: 0 0 auto; min-width: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; }
 .playlist-delete-btn:hover { color: #fff; background: rgba(255,70,70,0.18); border-color: rgba(255,70,70,0.35); }
-.playlist-delete-btn:hover { color: #fff; background: rgba(255,255,255,0.08); }
 .playlist-card:focus { outline: 2px solid #1ed760; outline-offset: 2px; }
