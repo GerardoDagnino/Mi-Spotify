@@ -7,6 +7,8 @@ const SCOPES = [
   'playlist-read-collaborative',
   'playlist-modify-public',
   'playlist-modify-private',
+  'user-library-read',
+  'user-library-modify',
   'streaming',
   'user-read-private',
   'user-read-email',

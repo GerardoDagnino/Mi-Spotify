@@ -1293,7 +1293,17 @@ async function deletePlaylistFromLibrary(item, card) {
   const ok = confirm('¿Estas seguro de que quieres eliminar la playlist "' + name + '"?');
   if (!ok) return;
   try {
-    await api('/v1/playlists/' + encodeURIComponent(item.id) + '/followers', { method: 'DELETE' });
+    const playlistUri = 'spotify:playlist:' + item.id;
+    try {
+      await api('/v1/me/library?uris=' + encodeURIComponent(playlistUri), { method: 'DELETE' });
+    } catch (error) {
+      const msg = String((error && error.message) || '');
+      if (/403|404|405|not found|method/i.test(msg)) {
+        await api('/v1/playlists/' + encodeURIComponent(item.id) + '/followers', { method: 'DELETE' });
+      } else {
+        throw error;
+      }
+    }
     userPlaylists = (userPlaylists || []).filter(p => p.id !== item.id);
     cacheSet('spotify_playlists', userPlaylists);
     if (card && card.parentNode) card.parentNode.removeChild(card);
@@ -1307,7 +1317,11 @@ async function deletePlaylistFromLibrary(item, card) {
   } catch (error) {
     console.error('No se pudo eliminar la playlist:', error);
     const msg = (error && error.message) ? error.message : 'Error desconocido';
-    alert('No se pudo eliminar la playlist. ' + msg);
+    if (/403|forbidden|scope|permiso/i.test(msg)) {
+      alert('No se pudo eliminar la playlist por permisos de Spotify. Cierra sesión y vuelve a entrar para actualizar permisos, y luego intenta de nuevo.');
+    } else {
+      alert('No se pudo eliminar la playlist. ' + msg);
+    }
   }
 }
 
