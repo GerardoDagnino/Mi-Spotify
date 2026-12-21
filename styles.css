@@ -2637,6 +2637,7 @@ body.ai-mode #logout-btn { border-color: rgba(77,163,255,0.25); }
 
 /* Playlist delete button */
 .playlist-card { position: relative; }
-.playlist-delete-btn { margin-left: auto; background: transparent; border: 0; color: #9a9a9a; font-size: 18px; line-height: 1; cursor: pointer; padding: 6px 8px; border-radius: 8px; flex: 0 0 auto; }
+.playlist-delete-btn { margin-left: auto; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); color: #d6d6d6; font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 8px; border-radius: 8px; flex: 0 0 auto; min-width: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+.playlist-delete-btn:hover { color: #fff; background: rgba(255,70,70,0.18); border-color: rgba(255,70,70,0.35); }
 .playlist-delete-btn:hover { color: #fff; background: rgba(255,255,255,0.08); }
 .playlist-card:focus { outline: 2px solid #1ed760; outline-offset: 2px; }
