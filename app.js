@@ -3722,7 +3722,8 @@ const PIP_ICONS = {
   mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>',
   add: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>',
-  added: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1ed760"/><path d="m7.5 12.5 3 3 6-6.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  added: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1ed760"/><path d="m7.5 12.5 3 3 6-6.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H3v6M15 3h6v6M9 21H3v-6M15 21h6v-6"/></svg>'
 };
 
 function pipTrackId(track) {
@@ -3865,6 +3866,13 @@ function pipToggleMute() {
   syncVolumeControls();
 }
 
+function pipRestoreSize() {
+  try {
+    if (pipWindow && typeof pipWindow.resizeTo === 'function') pipWindow.resizeTo(300, 360);
+    if (pipWindow && typeof pipWindow.focus === 'function') pipWindow.focus();
+  } catch (error) {}
+}
+
 async function openMiniPlayer() {
   if (!('documentPictureInPicture' in window)) {
     setDeviceInfo('Tu navegador no soporta el mini reproductor flotante.');
@@ -3875,7 +3883,7 @@ async function openMiniPlayer() {
     return;
   }
   try {
-    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 300, height: 360 });
+    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 300, height: 360, preferInitialWindowPlacement: true });
   } catch (error) {
     setDeviceInfo('No se pudo abrir el mini reproductor.');
     return;
@@ -3884,16 +3892,19 @@ async function openMiniPlayer() {
   const doc = pipWindow.document;
   doc.title = 'Spotify';
   doc.body.innerHTML = `
-    <div class="stage" id="pip-stage">
+    <div class="stage" id="pip-stage" title="Doble clic para restaurar el tamaño">
       <div class="veil">
         <div class="controls">
           <button data-act="toggleMute" id="pip-vol" aria-label="Silenciar">${PIP_ICONS.vol}</button>
+          <input type="range" id="pip-volume" class="volume-range" min="0" max="100" value="80" aria-label="Volumen">
           <button data-act="toggleShuffle" id="pip-shuffle" aria-label="Aleatorio">${PIP_ICONS.shuffle}</button>
           <button data-act="prev" aria-label="Anterior">${PIP_ICONS.prev}</button>
           <button class="main" data-act="togglePlay" id="pip-play" aria-label="Reproducir o pausar">${PIP_ICONS.play}</button>
           <button data-act="next" aria-label="Siguiente">${PIP_ICONS.next}</button>
           <button data-act="toggleRepeat" id="pip-repeat" aria-label="Repetir">${PIP_ICONS.repeat}</button>
           <button data-act="share" aria-label="Copiar enlace">${PIP_ICONS.share}</button>
+          <button data-act="restoreSize" id="pip-restore" title="Restaurar tamaño" aria-label="Restaurar tamaño">${PIP_ICONS.expand}</button>
+          <button class="like-compact" data-act="toggleLike" id="pip-like-compact" title="Guardar en tu biblioteca" aria-label="Guardar en tu biblioteca">${PIP_ICONS.add}</button>
         </div>
         <div class="seek-area">
           <div class="times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
@@ -3914,40 +3925,87 @@ async function openMiniPlayer() {
     * { box-sizing: border-box; margin: 0; }
     html, body { height: 100%; }
     body {
-      display: flex; flex-direction: column; padding: 10px 10px 0;
+      --tint: #4a2424;
+      --cover: none;
+      --pad: 10px;
+      --pad-bottom: 0px;
+      --control: clamp(16px, 6.2vmax, 22px);
+      --main: clamp(30px, 13vmax, 48px);
+      display: flex; flex-direction: column; padding: var(--pad) var(--pad) var(--pad-bottom);
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: #fff;
-      background: linear-gradient(var(--tint, #4a2424), #121212 85%);
-      transition: background .4s; overflow: hidden; user-select: none;
+      background-color: #121212;
+      background-image: linear-gradient(180deg, rgba(0,0,0,.12), rgba(0,0,0,.58)), var(--cover), linear-gradient(var(--tint), #121212 85%);
+      background-size: cover, cover, auto;
+      background-position: center, center, center;
+      background-repeat: no-repeat;
+      transition: background .35s; overflow: hidden; user-select: none;
     }
     svg { width: 100%; height: 100%; display: block; }
-    button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; }
+    button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; }
     button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; border-radius: 4px; }
-    .stage { position: relative; flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: #222 center / cover no-repeat; box-shadow: 0 6px 24px rgba(0,0,0,.45); transition: background-image .25s; }
-    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 12px 12px 8px; background: rgba(0,0,0,.62); opacity: 0; transition: opacity .15s; }
+    .stage { position: relative; flex: 1 1 auto; min-height: 0; border-radius: 10px; overflow: hidden; }
+    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; padding: 10px 10px 6px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
     .stage:hover .veil, .stage:focus-within .veil { opacity: 1; }
-    .controls { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-    .controls button { width: 22px; height: 22px; color: #d9d9d9; opacity: .9; transition: color .15s, opacity .15s, transform .15s; }
+    .controls { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: var(--main); }
+    .controls button { width: var(--control); height: var(--control); flex: 0 0 auto; aspect-ratio: 1; color: #d9d9d9; opacity: .9; transition: color .15s, opacity .15s, transform .15s; }
     .controls button:hover { color: #fff; opacity: 1; transform: scale(1.08); }
     .controls button.on { color: #1ed760; }
     .controls button.pending { color: #8f8f8f; }
-    .controls .main { width: 48px; height: 48px; flex: 0 0 48px; border-radius: 50%; background: #fff; color: #000; padding: 13px 12px 13px 14px; }
-    .controls .main.paused-false { padding: 13px; }
+    .controls .main { width: var(--main); height: var(--main); flex: 0 0 var(--main); border-radius: 50%; background: #fff; color: #000; padding: 27%; }
     .controls .main:hover { color: #000; transform: scale(1.06); }
+    .volume-range { flex: 0 1 54px; min-width: 28px; max-width: 60px; width: 54px; }
     .times { display: flex; justify-content: space-between; font-size: 11px; color: #e6e6e6; font-variant-numeric: tabular-nums; }
-    input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 2px 0 0; background: transparent; cursor: pointer; --p: 0%; }
+    input[type=range] { --p: 0%; -webkit-appearance: none; appearance: none; height: 14px; margin: 2px 0 0; background: transparent; cursor: pointer; }
     input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--p), rgba(255,255,255,.3) var(--p)); }
+    .volume-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, #1ed760 var(--p), rgba(255,255,255,.3) var(--p)); }
     input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 0; height: 0; margin-top: -4px; border-radius: 50%; background: #fff; }
-    input[type=range]:hover::-webkit-slider-thumb { width: 12px; height: 12px; }
+    input[type=range]:hover::-webkit-slider-thumb, input[type=range]:focus-visible::-webkit-slider-thumb { width: 12px; height: 12px; }
     input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.3); }
     input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: #fff; }
+    .volume-range::-moz-range-progress { background: #1ed760; }
     input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
-    .info { display: flex; align-items: center; gap: 10px; padding: 12px 4px 12px; }
+    .seek-area { flex: 0 0 auto; }
+    .info { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 2px 8px; }
     .meta { flex: 1; min-width: 0; }
-    .title { font-size: 20px; font-weight: 800; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .src { font-size: 12px; color: #1ed760; margin-top: 2px; }
-    .like { width: 28px; height: 28px; color: #cfcfcf; flex: none; transition: color .15s, transform .15s; }
+    .title { font-size: 16px; font-weight: 800; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .src { font-size: 11px; color: #1ed760; margin-top: 2px; }
+    .like { width: 26px; height: 26px; color: #cfcfcf; flex: none; transition: color .15s, transform .15s; }
     .like:hover { color: #fff; transform: scale(1.06); }
     .like.saved { color: #1ed760; }
+    .like-compact { display: none; }
+    .like-compact.saved { color: #1ed760; }
+    @media (max-width: 260px), (max-height: 260px) {
+      body { --pad: 6px; }
+      .veil { padding: 8px 8px 6px; opacity: 1; }
+      .controls { gap: 3px; }
+      .volume-range { flex-basis: 38px; min-width: 26px; }
+      .info { padding: 6px 2px 4px; }
+      .title { font-size: 13px; }
+      .src { font-size: 10px; }
+      .like { width: 22px; height: 22px; }
+      .times { font-size: 9px; }
+    }
+    @media (max-height: 170px) {
+      body { --pad: 4px; }
+      .info { display: none; }
+      .like-compact { display: block; }
+      .stage { border-radius: 6px; }
+      .veil { justify-content: center; gap: 4px; padding: 6px; }
+      .controls { flex: none; min-height: 0; }
+      .times { display: none; }
+      .seek-area input { height: 10px; margin: 0; }
+    }
+    @media (max-width: 210px) {
+      .controls { flex-wrap: wrap; justify-content: center; gap: 4px 6px; }
+      .controls .main { order: -1; }
+    }
+    @media (max-width: 160px) {
+      .controls button:not(.main) { width: 16px; height: 16px; }
+      .controls .main { width: 30px; height: 30px; flex-basis: 30px; }
+      .volume-range { min-width: 22px; flex-basis: 26px; }
+      .title { font-size: 11px; }
+      .like { display: none; }
+    }
   `;
   doc.head.appendChild(style);
 
@@ -3961,7 +4019,9 @@ async function openMiniPlayer() {
     shuffle: doc.getElementById('pip-shuffle'),
     repeat: doc.getElementById('pip-repeat'),
     vol: doc.getElementById('pip-vol'),
-    like: doc.getElementById('pip-like')
+    volume: doc.getElementById('pip-volume'),
+    like: doc.getElementById('pip-like'),
+    likeCompact: doc.getElementById('pip-like-compact')
   };
 
   pipNodes.progress.addEventListener('input', event => {
@@ -3976,6 +4036,15 @@ async function openMiniPlayer() {
     pipSeeking = false;
     setTimeout(renderMiniPlayer, 50);
   });
+  pipNodes.volume.addEventListener('input', event => {
+    currentVolume = Number(event.target.value) / 100;
+    if (currentVolume > 0) pipVolumeBefore = currentVolume;
+    setPlayerVolume(currentVolume);
+    syncVolumeControls();
+  });
+  pipNodes.stage.addEventListener('dblclick', event => {
+    if (!event.target.closest('input, button')) pipRestoreSize();
+  });
   doc.body.addEventListener('click', async event => {
     const button = event.target.closest('[data-act]');
     if (!button) return;
@@ -3988,6 +4057,7 @@ async function openMiniPlayer() {
     else if (action === 'toggleRepeat') { await cycleRepeat(); renderMiniPlayer(); }
     else if (action === 'share') await pipShareTrack();
     else if (action === 'toggleLike') await pipToggleSaved();
+    else if (action === 'restoreSize') pipRestoreSize();
   });
   doc.addEventListener('keydown', event => {
     if (event.code === 'Space') {
@@ -4022,7 +4092,9 @@ function renderMiniPlayer() {
   const cover = pickImage(images, 300) || '';
   if (cover !== pipLastCover) {
     pipLastCover = cover;
-    pipNodes.stage.style.backgroundImage = cover ? 'url("' + cover + '")' : 'none';
+    const coverValue = cover ? 'url("' + cover + '")' : 'none';
+    pipNodes.stage.style.backgroundImage = coverValue;
+    pipWindow.document.body.style.setProperty('--cover', coverValue);
     pipTintFrom(cover).then(tint => {
       if (pipNodes && pipWindow) pipWindow.document.body.style.setProperty('--tint', tint || '#4a2424');
     });
@@ -4030,14 +4102,19 @@ function renderMiniPlayer() {
   pipNodes.play.innerHTML = currentPaused ? PIP_ICONS.play : PIP_ICONS.pause;
   pipNodes.play.className = 'main paused-' + currentPaused;
   pipNodes.vol.innerHTML = currentVolume === 0 ? PIP_ICONS.mute : PIP_ICONS.vol;
+  const volumeValue = Math.round(currentVolume * 100);
+  pipNodes.volume.value = volumeValue;
+  pipNodes.volume.style.setProperty('--p', volumeValue + '%');
   pipNodes.shuffle.innerHTML = PIP_ICONS.shuffle;
   pipNodes.shuffle.classList.toggle('on', shuffleState && !shuffleBusy);
   pipNodes.shuffle.classList.toggle('pending', shuffleBusy);
   pipNodes.repeat.innerHTML = PIP_ICONS.repeat;
   pipNodes.repeat.classList.toggle('on', repeatState !== 'off');
-  pipNodes.like.innerHTML = pipSaved ? PIP_ICONS.added : PIP_ICONS.add;
-  pipNodes.like.classList.toggle('saved', pipSaved);
-  pipNodes.like.disabled = pipSavedBusy;
+  for (const likeButton of [pipNodes.like, pipNodes.likeCompact]) {
+    likeButton.innerHTML = pipSaved ? PIP_ICONS.added : PIP_ICONS.add;
+    likeButton.classList.toggle('saved', pipSaved);
+    likeButton.disabled = pipSavedBusy;
+  }
   const id = pipTrackId(track);
   if (id && id !== pipSavedTrackId) {
     pipSavedTrackId = id;
