@@ -1313,6 +1313,34 @@ button.ghost:hover {
   width: 130px;
 }
 
+.pip-launch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #d6d6d6;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.pip-launch-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.pip-launch-btn:hover {
+  color: #1ed760;
+  border-color: rgba(30, 215, 96, 0.38);
+  background: rgba(30, 215, 96, 0.12);
+  transform: translateY(-1px);
+}
+
+.pip-launch-btn:focus-visible {
+  outline: 2px solid #1ed760;
+  outline-offset: 2px;
+}
+
 input[type="range"] {
   appearance: none;
   height: 4px;
@@ -2638,8 +2666,9 @@ body.ai-mode #tracks { display: none !important; }
 body.ai-mode .eyebrow { color: #7ec8ff; }
 body.ai-mode #logout-btn { border-color: rgba(77,163,255,0.25); }
 
-/* Playlist delete button */
 .playlist-card { position: relative; }
-.playlist-delete-btn { margin-left: auto; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); color: #d6d6d6; font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 8px; border-radius: 8px; flex: 0 0 auto; min-width: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+.playlist-actions { margin-left: auto; display: flex; gap: 6px; flex: 0 0 auto; }
+.playlist-rename-btn, .playlist-delete-btn { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); color: #d6d6d6; font-size: 16px; line-height: 1; cursor: pointer; padding: 4px 7px; border-radius: 8px; flex: 0 0 auto; min-width: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease; }
+.playlist-rename-btn:hover { color: #fff; background: rgba(77,163,255,0.2); border-color: rgba(77,163,255,0.42); }
 .playlist-delete-btn:hover { color: #fff; background: rgba(255,70,70,0.18); border-color: rgba(255,70,70,0.35); }
-.playlist-card:focus { outline: 2px solid #1ed760; outline-offset: 2px; }
+.playlist-card:focus, .playlist-actions button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; }

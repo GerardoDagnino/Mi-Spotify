@@ -13,6 +13,12 @@ let currentTrack = null;
 let pipWindow = null;
 let pipNodes = null;
 let pipSeeking = false;
+let pipVolumeBefore = 0.8;
+let pipLastCover = '';
+let pipSaved = false;
+let pipSavedTrackId = null;
+let pipSavedBusy = false;
+const pipTintCache = new Map();
 let playerHasState = false;
 let currentVolume = 0.8;
 let currentPlaylist = null;
@@ -1307,13 +1313,13 @@ async function deletePlaylistFromLibrary(item, card) {
     userPlaylists = (userPlaylists || []).filter(p => p.id !== item.id);
     cacheSet('spotify_playlists', userPlaylists);
     if (card && card.parentNode) card.parentNode.removeChild(card);
-    if (currentPlaylistId === item.id) {
-      currentPlaylistId = null;
+    if (currentPlaylist && currentPlaylist.id === item.id) {
       currentPlaylist = null;
-      currentPlaylistTracks = [];
+      currentPlaylistTrackIds.clear();
+      currentPlaylistTracks = null;
       await loadHome();
     }
-    setStatus('Playlist eliminada de tu biblioteca.', 1800);
+    showToast('Playlist eliminada de tu biblioteca.');
   } catch (error) {
     console.error('No se pudo eliminar la playlist:', error);
     const msg = (error && error.message) ? error.message : 'Error desconocido';
@@ -1321,6 +1327,41 @@ async function deletePlaylistFromLibrary(item, card) {
       alert('No se pudo eliminar la playlist por permisos de Spotify. Cierra sesión y vuelve a entrar para actualizar permisos, y luego intenta de nuevo.');
     } else {
       alert('No se pudo eliminar la playlist. ' + msg);
+    }
+  }
+}
+
+async function renamePlaylistFromLibrary(item, card, nameEl, fallbackEl) {
+  if (!item || !item.id) return;
+  const oldName = item.name || 'Playlist';
+  const newName = (prompt('Nuevo nombre de la playlist:', oldName) || '').trim();
+  if (!newName || newName === oldName) return;
+  try {
+    await api('/v1/playlists/' + encodeURIComponent(item.id), {
+      method: 'PUT',
+      body: JSON.stringify({ name: newName })
+    });
+    item.name = newName;
+    userPlaylists = (userPlaylists || []).map(p => p.id === item.id ? { ...p, name: newName } : p);
+    cacheSet('spotify_playlists', userPlaylists);
+    cacheSet(RECENT_PLAYLISTS_KEY, cacheGet(RECENT_PLAYLISTS_KEY, []).map(p => p.id === item.id ? { ...p, name: newName } : p));
+    card.title = newName;
+    if (nameEl) nameEl.textContent = newName;
+    if (fallbackEl) fallbackEl.textContent = newName.trim().charAt(0).toUpperCase() || '?';
+    if (currentPlaylist && currentPlaylist.id === item.id) {
+      currentPlaylist.name = newName;
+      const playlistTitle = document.getElementById('playlist-title');
+      if (playlistTitle) playlistTitle.textContent = newName;
+    }
+    if (document.getElementById('home-btn').classList.contains('active')) await loadHome();
+    showToast('Playlist renombrada.');
+  } catch (error) {
+    console.error('No se pudo renombrar la playlist:', error);
+    const msg = (error && error.message) ? error.message : 'Error desconocido';
+    if (/403|404|forbidden|permiso/i.test(msg)) {
+      alert('No se pudo renombrar la playlist. Solo puedes cambiar el nombre de las playlists que creaste.');
+    } else {
+      alert('No se pudo renombrar la playlist. ' + msg);
     }
   }
 }
@@ -1356,6 +1397,21 @@ function createLibraryPlaylistCard(item) {
   meta.textContent = count ? count + ' canciones' : 'Playlist';
   copy.append(name, meta);
 
+  const actions = document.createElement('span');
+  actions.className = 'playlist-actions';
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'playlist-rename-btn';
+  edit.title = 'Cambiar nombre';
+  edit.setAttribute('aria-label', 'Cambiar nombre de la playlist');
+  edit.textContent = '✎';
+  edit.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    renamePlaylistFromLibrary(item, card, name, fallback);
+  });
+  edit.addEventListener('keydown', e => e.stopPropagation());
+
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'playlist-delete-btn';
@@ -1367,8 +1423,10 @@ function createLibraryPlaylistCard(item) {
     e.stopPropagation();
     deletePlaylistFromLibrary(item, card);
   });
+  del.addEventListener('keydown', e => e.stopPropagation());
+  actions.append(edit, del);
 
-  card.append(cover, copy, del);
+  card.append(cover, copy, actions);
   card.addEventListener('click', () => {
     activatePlaylistCard(item.id);
     loadTracks(item);
@@ -3653,6 +3711,160 @@ function updateMediaSession(track, state) {
   document.title = track.name + ' - Spotify';
 }
 
+const PIP_ICONS = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.1v13.8a1 1 0 0 0 1.5.9l11-6.9a1 1 0 0 0 0-1.7l-11-6.9A1 1 0 0 0 8 5.1z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5.5v13a.8.8 0 0 1-1.25.66L9.5 12.66a.8.8 0 0 1 0-1.32l9.25-6.5A.8.8 0 0 1 20 5.5z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5.5v13a.8.8 0 0 0 1.25.66l9.25-6.5a.8.8 0 0 0 0-1.32L5.25 4.84A.8.8 0 0 0 4 5.5z"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+  repeat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+  vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>',
+  add: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>',
+  added: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1ed760"/><path d="m7.5 12.5 3 3 6-6.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+};
+
+function pipTrackId(track) {
+  if (!track) return '';
+  return track.id || String(track.uri || '').split(':').pop() || '';
+}
+
+function pipTrackUri(track) {
+  if (!track) return '';
+  return track.uri || 'spotify:track:' + pipTrackId(track);
+}
+
+function pipTrackUrl(track) {
+  const id = pipTrackId(track);
+  return id ? 'https://open.spotify.com/track/' + id : '';
+}
+
+function pipTintFrom(url) {
+  if (!url) return Promise.resolve(null);
+  if (pipTintCache.has(url)) return Promise.resolve(pipTintCache.get(url));
+  return new Promise(resolve => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 16;
+        canvas.height = 16;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0, 16, 16);
+        const data = context.getImageData(0, 0, 16, 16).data;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          r += data[i];
+          g += data[i + 1];
+          b += data[i + 2];
+        }
+        const count = data.length / 4;
+        const shade = 0.62;
+        const tint = 'rgb(' + Math.round((r / count) * shade) + ', ' + Math.round((g / count) * shade) + ', ' + Math.round((b / count) * shade) + ')';
+        pipTintCache.set(url, tint);
+        resolve(tint);
+      } catch (error) {
+        pipTintCache.set(url, null);
+        resolve(null);
+      }
+    };
+    image.onerror = () => {
+      pipTintCache.set(url, null);
+      resolve(null);
+    };
+    image.src = url;
+  });
+}
+
+async function pipCheckSaved(track) {
+  const id = pipTrackId(track);
+  if (!id) {
+    pipSaved = false;
+    return;
+  }
+  try {
+    let values;
+    try {
+      const result = await api('/v1/me/library/contains?uris=' + encodeURIComponent(pipTrackUri(track)), { bypassCache: true });
+      values = Array.isArray(result) ? result : [];
+    } catch (error) {
+      const msg = String((error && error.message) || '');
+      if (!/403|404|405|not found/i.test(msg)) throw error;
+      const result = await api('/v1/me/tracks/contains?ids=' + encodeURIComponent(id), { bypassCache: true });
+      values = Array.isArray(result) ? result : [];
+    }
+    const first = values[0];
+    pipSaved = Boolean(first && (typeof first === 'object' ? first.saved : first));
+  } catch (error) {
+    pipSaved = false;
+  }
+}
+
+async function pipToggleSaved() {
+  const id = pipTrackId(currentTrack);
+  if (!id || pipSavedBusy) return;
+  const uri = pipTrackUri(currentTrack);
+  const previous = pipSaved;
+  const target = !previous;
+  pipSaved = target;
+  pipSavedBusy = true;
+  renderMiniPlayer();
+  try {
+    try {
+      await api('/v1/me/library?uris=' + encodeURIComponent(uri), { method: target ? 'PUT' : 'DELETE' });
+    } catch (error) {
+      const msg = String((error && error.message) || '');
+      if (!/403|404|405|not found/i.test(msg)) throw error;
+      await api('/v1/me/tracks', {
+        method: target ? 'PUT' : 'DELETE',
+        body: JSON.stringify({ ids: [id] })
+      });
+    }
+    showToast(target ? 'Canción guardada en tu biblioteca.' : 'Canción quitada de tu biblioteca.');
+  } catch (error) {
+    pipSaved = previous;
+    const msg = (error && error.message) ? error.message : 'Error desconocido';
+    alert('No se pudo actualizar tu biblioteca. ' + msg);
+  } finally {
+    pipSavedBusy = false;
+    renderMiniPlayer();
+  }
+}
+
+async function pipShareTrack() {
+  const url = pipTrackUrl(currentTrack);
+  if (!url) {
+    alert('No hay una canción para compartir.');
+    return;
+  }
+  try {
+    await pipWindow.navigator.clipboard.writeText(url);
+    showToast('Enlace de Spotify copiado.');
+  } catch (error) {
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Enlace de Spotify copiado.');
+    } catch (secondError) {
+      prompt('Copia este enlace:', url);
+    }
+  }
+}
+
+function pipToggleMute() {
+  if (currentVolume > 0) {
+    pipVolumeBefore = currentVolume;
+    currentVolume = 0;
+  } else {
+    currentVolume = pipVolumeBefore || 0.8;
+  }
+  setPlayerVolume(currentVolume);
+  syncVolumeControls();
+}
+
 async function openMiniPlayer() {
   if (!('documentPictureInPicture' in window)) {
     setDeviceInfo('Tu navegador no soporta el mini reproductor flotante.');
@@ -3663,7 +3875,7 @@ async function openMiniPlayer() {
     return;
   }
   try {
-    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 300, height: 300 });
+    pipWindow = await window.documentPictureInPicture.requestWindow({ width: 300, height: 360 });
   } catch (error) {
     setDeviceInfo('No se pudo abrir el mini reproductor.');
     return;
@@ -3672,251 +3884,127 @@ async function openMiniPlayer() {
   const doc = pipWindow.document;
   doc.title = 'Spotify';
   doc.body.innerHTML = `
-    <div class="pip">
-      <div class="pip-top">
-        <img id="pip-art" alt="">
-        <div class="pip-info">
-          <strong id="pip-title">Sin reproducción</strong>
-          <span id="pip-artist"></span>
-          <input id="pip-progress" type="range" min="0" max="1" value="0" step="1" aria-label="Progreso">
-          <div class="pip-times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
-          <div class="pip-controls">
-            <button id="pip-shuffle" aria-label="Aleatorio">&#8644;</button>
-            <button id="pip-prev" aria-label="Anterior">&#9198;</button>
-            <button id="pip-play" aria-label="Reproducir o pausar">&#9654;</button>
-            <button id="pip-next" aria-label="Siguiente">&#9197;</button>
-            <button id="pip-repeat" aria-label="Repetir canción">&#8635;</button>
-          </div>
+    <div class="stage" id="pip-stage">
+      <div class="veil">
+        <div class="controls">
+          <button data-act="toggleMute" id="pip-vol" aria-label="Silenciar">${PIP_ICONS.vol}</button>
+          <button data-act="toggleShuffle" id="pip-shuffle" aria-label="Aleatorio">${PIP_ICONS.shuffle}</button>
+          <button data-act="prev" aria-label="Anterior">${PIP_ICONS.prev}</button>
+          <button class="main" data-act="togglePlay" id="pip-play" aria-label="Reproducir o pausar">${PIP_ICONS.play}</button>
+          <button data-act="next" aria-label="Siguiente">${PIP_ICONS.next}</button>
+          <button data-act="toggleRepeat" id="pip-repeat" aria-label="Repetir">${PIP_ICONS.repeat}</button>
+          <button data-act="share" aria-label="Copiar enlace">${PIP_ICONS.share}</button>
+        </div>
+        <div class="seek-area">
+          <div class="times"><span id="pip-current">0:00</span><span id="pip-duration">0:00</span></div>
+          <input type="range" id="pip-progress" min="0" max="1000" value="0" aria-label="Progreso">
         </div>
       </div>
-      <div class="pip-volume-row">
-        <span aria-hidden="true">&#9835;</span>
-        <input id="pip-volume" type="range" min="0" max="100" value="80" aria-label="Volumen">
+    </div>
+    <div class="info">
+      <div class="meta">
+        <div class="title" id="pip-title">Nada reproduciéndose</div>
+        <div class="src">Spotify Web</div>
       </div>
+      <button class="like" data-act="toggleLike" id="pip-like" aria-label="Guardar en tu biblioteca">${PIP_ICONS.add}</button>
     </div>`;
 
   const style = doc.createElement('style');
   style.textContent = `
-    * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; }
+    * { box-sizing: border-box; margin: 0; }
+    html, body { height: 100%; }
     body {
-      background:
-        radial-gradient(circle at 12% 8%, rgba(30, 215, 96, 0.2), transparent 42%),
-        radial-gradient(circle at 88% 92%, rgba(80, 120, 255, 0.18), transparent 46%),
-        #0b0b0b;
-      color: #ffffff;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      display: flex;
-      align-items: stretch;
-      justify-content: center;
-      overflow: hidden;
-      padding: clamp(6px, 2vw, 10px);
+      display: flex; flex-direction: column; padding: 10px 10px 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: #fff;
+      background: linear-gradient(var(--tint, #4a2424), #121212 85%);
+      transition: background .4s; overflow: hidden; user-select: none;
     }
-    .pip {
-      display: flex;
-      flex-direction: column;
-      gap: clamp(8px, 3vw, 14px);
-      width: 100%;
-      height: 100%;
-      min-height: 0;
-      padding: clamp(10px, 3vw, 16px);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: clamp(14px, 5vw, 24px);
-      background: linear-gradient(145deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.025));
-      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-      overflow: hidden;
-    }
-    .pip-top {
-      display: flex;
-      gap: clamp(8px, 3vw, 14px);
-      align-items: center;
-      flex: 1;
-      min-height: 0;
-    }
-    #pip-art {
-      width: min(40vw, 42vh, 132px);
-      height: min(40vw, 42vh, 132px);
-      border-radius: clamp(8px, 2.6vw, 14px);
-      object-fit: cover;
-      background: #242424;
-      flex-shrink: 0;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
-    }
-    .pip-info {
-      min-width: 0;
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: clamp(2px, 1vh, 6px);
-    }
-    #pip-title {
-      font-size: clamp(12px, 4.3vw, 17px);
-      font-weight: 700;
-      letter-spacing: -0.2px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #pip-artist {
-      color: #b8b8b8;
-      font-size: clamp(9px, 3.2vw, 12px);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #pip-progress, #pip-volume {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 100%;
-      height: clamp(4px, 1.4vh, 6px);
-      margin: clamp(4px, 1.4vh, 8px) 0 0;
-      border-radius: 99px;
-      background: linear-gradient(to right, #1ed760 var(--progress, 0%), #3d3d3d var(--progress, 0%));
-      cursor: pointer;
-    }
-    #pip-progress::-webkit-slider-thumb, #pip-volume::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: clamp(10px, 3vw, 14px);
-      height: clamp(10px, 3vw, 14px);
-      border-radius: 50%;
-      background: #ffffff;
-      border: 2px solid #1ed760;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-    }
-    #pip-progress::-moz-range-thumb, #pip-volume::-moz-range-thumb {
-      width: clamp(10px, 3vw, 14px);
-      height: clamp(10px, 3vw, 14px);
-      border-radius: 50%;
-      background: #ffffff;
-      border: 2px solid #1ed760;
-    }
-    .pip-times {
-      display: flex;
-      justify-content: space-between;
-      color: #8f8f8f;
-      font-size: clamp(8px, 2.6vw, 10px);
-      font-variant-numeric: tabular-nums;
-    }
-    .pip-controls {
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: clamp(4px, 1.8vw, 9px);
-      margin-top: clamp(3px, 1.2vh, 7px);
-    }
-    .pip-controls button {
-      min-width: 0;
-      height: clamp(26px, 8vh, 38px);
-      border: 0;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      color: #ffffff;
-      font-size: clamp(12px, 4vw, 18px);
-      line-height: 1;
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-      transition: background 0.18s ease, transform 0.18s ease, color 0.18s ease;
-    }
-    .pip-controls button:hover {
-      background: rgba(255, 255, 255, 0.18);
-      transform: translateY(-1px);
-    }
-    .pip-controls button.active {
-      background: #1ed760;
-      color: #000000;
-      box-shadow: 0 0 14px rgba(30, 215, 96, 0.35);
-    }
-    .pip-controls button.pending {
-      color: transparent;
-      position: relative;
-    }
-    .pip-controls button.pending::after {
-      content: "";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 13px;
-      height: 13px;
-      margin: -7px 0 0 -7px;
-      border: 2px solid rgba(255, 255, 255, 0.25);
-      border-top-color: #1ed760;
-      border-radius: 50%;
-      animation: pip-control-spin 0.7s linear infinite;
-    }
-    @keyframes pip-control-spin {
-      to { transform: rotate(360deg); }
-    }
-    #pip-play {
-      background: #1ed760;
-      color: #000000;
-      font-weight: 700;
-      box-shadow: 0 0 18px rgba(30, 215, 96, 0.4);
-    }
-    .pip-volume-row {
-      display: flex;
-      align-items: center;
-      gap: clamp(6px, 2vw, 10px);
-      padding-top: clamp(6px, 2vh, 10px);
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      color: #1ed760;
-      font-size: clamp(13px, 4vw, 17px);
-    }
-    @media (max-width: 230px), (max-height: 180px) {
-      #pip-artist, .pip-times { display: none; }
-      #pip-title { font-size: clamp(10px, 3.6vw, 13px); }
-      #pip-art { width: min(34vw, 38vh, 96px); height: min(34vw, 38vh, 96px); }
-      .pip-controls button { height: clamp(24px, 9vh, 30px); }
-    }`;
+    svg { width: 100%; height: 100%; display: block; }
+    button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; }
+    button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; border-radius: 4px; }
+    .stage { position: relative; flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: #222 center / cover no-repeat; box-shadow: 0 6px 24px rgba(0,0,0,.45); transition: background-image .25s; }
+    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 12px 12px 8px; background: rgba(0,0,0,.62); opacity: 0; transition: opacity .15s; }
+    .stage:hover .veil, .stage:focus-within .veil { opacity: 1; }
+    .controls { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    .controls button { width: 22px; height: 22px; color: #d9d9d9; opacity: .9; transition: color .15s, opacity .15s, transform .15s; }
+    .controls button:hover { color: #fff; opacity: 1; transform: scale(1.08); }
+    .controls button.on { color: #1ed760; }
+    .controls button.pending { color: #8f8f8f; }
+    .controls .main { width: 48px; height: 48px; flex: 0 0 48px; border-radius: 50%; background: #fff; color: #000; padding: 13px 12px 13px 14px; }
+    .controls .main.paused-false { padding: 13px; }
+    .controls .main:hover { color: #000; transform: scale(1.06); }
+    .times { display: flex; justify-content: space-between; font-size: 11px; color: #e6e6e6; font-variant-numeric: tabular-nums; }
+    input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 2px 0 0; background: transparent; cursor: pointer; --p: 0%; }
+    input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--p), rgba(255,255,255,.3) var(--p)); }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 0; height: 0; margin-top: -4px; border-radius: 50%; background: #fff; }
+    input[type=range]:hover::-webkit-slider-thumb { width: 12px; height: 12px; }
+    input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.3); }
+    input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: #fff; }
+    input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+    .info { display: flex; align-items: center; gap: 10px; padding: 12px 4px 12px; }
+    .meta { flex: 1; min-width: 0; }
+    .title { font-size: 20px; font-weight: 800; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .src { font-size: 12px; color: #1ed760; margin-top: 2px; }
+    .like { width: 28px; height: 28px; color: #cfcfcf; flex: none; transition: color .15s, transform .15s; }
+    .like:hover { color: #fff; transform: scale(1.06); }
+    .like.saved { color: #1ed760; }
+  `;
   doc.head.appendChild(style);
 
   pipNodes = {
-    art: doc.getElementById('pip-art'),
+    stage: doc.getElementById('pip-stage'),
     title: doc.getElementById('pip-title'),
-    artist: doc.getElementById('pip-artist'),
     progress: doc.getElementById('pip-progress'),
     current: doc.getElementById('pip-current'),
     duration: doc.getElementById('pip-duration'),
     play: doc.getElementById('pip-play'),
     shuffle: doc.getElementById('pip-shuffle'),
     repeat: doc.getElementById('pip-repeat'),
-    volume: doc.getElementById('pip-volume')
+    vol: doc.getElementById('pip-vol'),
+    like: doc.getElementById('pip-like')
   };
 
   pipNodes.progress.addEventListener('input', event => {
     pipSeeking = true;
     const value = Number(event.target.value);
-    const max = Number(event.target.max) || 1;
-    pipNodes.progress.style.setProperty('--progress', (value / max) * 100 + '%');
-    pipNodes.current.textContent = formatTime(value);
+    event.target.style.setProperty('--p', (value / 10) + '%');
+    if (currentTrack) pipNodes.current.textContent = formatTime((value / 1000) * (currentDuration || 0));
   });
   pipNodes.progress.addEventListener('change', event => {
     const value = Number(event.target.value);
-    runPlayerAction(() => player.seek(value));
+    if (currentTrack) runPlayerAction(() => player.seek(Math.round((value / 1000) * (currentDuration || 0))));
     pipSeeking = false;
+    setTimeout(renderMiniPlayer, 50);
   });
-  pipNodes.volume.addEventListener('input', event => {
-    currentVolume = Number(event.target.value) / 100;
-    setPlayerVolume(currentVolume);
-    syncVolumeControls();
+  doc.body.addEventListener('click', async event => {
+    const button = event.target.closest('[data-act]');
+    if (!button) return;
+    const action = button.dataset.act;
+    if (action === 'toggleMute') pipToggleMute();
+    else if (action === 'toggleShuffle') { await toggleShuffle(); renderMiniPlayer(); }
+    else if (action === 'prev') runPlayerActionWithSync(() => player.previousTrack());
+    else if (action === 'togglePlay') { activatePlayerAudio(); runPlayerAction(() => player.togglePlay()); }
+    else if (action === 'next') goNext();
+    else if (action === 'toggleRepeat') { await cycleRepeat(); renderMiniPlayer(); }
+    else if (action === 'share') await pipShareTrack();
+    else if (action === 'toggleLike') await pipToggleSaved();
   });
-
-  doc.getElementById('pip-shuffle').addEventListener('click', async () => {
-    await toggleShuffle();
-    renderMiniPlayer();
-  });
-  doc.getElementById('pip-prev').addEventListener('click', () => runPlayerActionWithSync(() => player.previousTrack()));
-  doc.getElementById('pip-play').addEventListener('click', () => { activatePlayerAudio(); runPlayerAction(() => player.togglePlay()); });
-  doc.getElementById('pip-next').addEventListener('click', () => goNext());
-  doc.getElementById('pip-repeat').addEventListener('click', async () => {
-    await cycleRepeat();
-    renderMiniPlayer();
+  doc.addEventListener('keydown', event => {
+    if (event.code === 'Space') {
+      event.preventDefault();
+      activatePlayerAudio();
+      runPlayerAction(() => player.togglePlay());
+    }
   });
 
   pipWindow.addEventListener('pagehide', () => {
     pipWindow = null;
     pipNodes = null;
     pipSeeking = false;
+    pipLastCover = '';
+    pipSaved = false;
+    pipSavedTrackId = null;
+    pipSavedBusy = false;
   });
 
   syncVolumeControls();
@@ -3926,32 +4014,50 @@ async function openMiniPlayer() {
 function renderMiniPlayer() {
   if (!pipNodes) return;
   const track = currentTrack;
-  pipNodes.title.textContent = track ? track.name : 'Sin reproducción';
-  pipNodes.artist.textContent = track ? (track.artists || []).map(artist => artist.name).join(', ') : '';
+  const artist = track ? (track.artists || []).map(item => item.name).join(', ') : '';
+  const label = track ? track.name + (artist ? ' • ' + artist : '') : 'Nada reproduciéndose';
+  pipNodes.title.textContent = label;
+  pipNodes.title.title = label;
   const images = (track && track.album && track.album.images) || [];
-  if (images.length) {
-    pipNodes.art.src = images[images.length - 1].url;
-    pipNodes.art.style.display = 'block';
-  } else {
-    pipNodes.art.removeAttribute('src');
-    pipNodes.art.style.display = 'none';
+  const cover = pickImage(images, 300) || '';
+  if (cover !== pipLastCover) {
+    pipLastCover = cover;
+    pipNodes.stage.style.backgroundImage = cover ? 'url("' + cover + '")' : 'none';
+    pipTintFrom(cover).then(tint => {
+      if (pipNodes && pipWindow) pipWindow.document.body.style.setProperty('--tint', tint || '#4a2424');
+    });
   }
-  pipNodes.play.textContent = currentPaused ? '\u25B6' : '\u275A\u275A';
+  pipNodes.play.innerHTML = currentPaused ? PIP_ICONS.play : PIP_ICONS.pause;
+  pipNodes.play.className = 'main paused-' + currentPaused;
+  pipNodes.vol.innerHTML = currentVolume === 0 ? PIP_ICONS.mute : PIP_ICONS.vol;
+  pipNodes.shuffle.innerHTML = PIP_ICONS.shuffle;
+  pipNodes.shuffle.classList.toggle('on', shuffleState && !shuffleBusy);
   pipNodes.shuffle.classList.toggle('pending', shuffleBusy);
-  pipNodes.shuffle.classList.toggle('active', shuffleState && !shuffleBusy);
-  pipNodes.repeat.textContent = repeatState === 'track' ? '\u21BB\u00B9' : '\u21BB';
-  pipNodes.repeat.classList.toggle('active', repeatState === 'track');
+  pipNodes.repeat.innerHTML = PIP_ICONS.repeat;
+  pipNodes.repeat.classList.toggle('on', repeatState !== 'off');
+  pipNodes.like.innerHTML = pipSaved ? PIP_ICONS.added : PIP_ICONS.add;
+  pipNodes.like.classList.toggle('saved', pipSaved);
+  pipNodes.like.disabled = pipSavedBusy;
+  const id = pipTrackId(track);
+  if (id && id !== pipSavedTrackId) {
+    pipSavedTrackId = id;
+    pipSaved = false;
+    pipCheckSaved(track).then(() => {
+      if (pipNodes) renderMiniPlayer();
+    });
+  }
+  if (!id) pipSavedTrackId = null;
   updateMiniProgress(currentPosition, currentDuration);
 }
 
 function syncVolumeControls() {
   const value = Math.round(currentVolume * 100);
   const mainVolume = document.getElementById('volume');
-  if (mainVolume) mainVolume.value = value;
-  if (pipNodes && pipNodes.volume) {
-    pipNodes.volume.value = value;
-    pipNodes.volume.style.setProperty('--progress', value + '%');
+  if (mainVolume) {
+    mainVolume.value = value;
+    mainVolume.style.setProperty('--progress', value + '%');
   }
+  if (pipNodes) renderMiniPlayer();
 }
 
 function updateMiniProgress(position, duration) {
@@ -3960,10 +4066,9 @@ function updateMiniProgress(position, duration) {
   pipNodes.duration.textContent = formatTime(total);
   if (pipSeeking) return;
   const current = Math.min(position || 0, total);
-  const percent = total ? Math.max(0, Math.min(100, (current / total) * 100)) : 0;
-  pipNodes.progress.max = Math.max(total, 1);
-  pipNodes.progress.value = current;
-  pipNodes.progress.style.setProperty('--progress', percent + '%');
+  const value = total ? Math.round((current / total) * 1000) : 0;
+  pipNodes.progress.value = value;
+  pipNodes.progress.style.setProperty('--p', (value / 10) + '%');
   pipNodes.current.textContent = formatTime(current);
 }
 

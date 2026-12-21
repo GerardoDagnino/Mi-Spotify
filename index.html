@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=29" />
+  <link rel="stylesheet" href="styles.css?v=30" />
 </head>
 <body>
   <header>
@@ -170,7 +170,9 @@
     <div class="volume-area">
       <div class="volume-row">
         <label class="volume" aria-label="Volumen"><input id="volume" type="range" min="0" max="100" value="80" /></label>
-        <button id="pip-btn" class="control-btn icon-btn" aria-label="Abrir mini reproductor flotante">&#10697;</button>
+        <button id="pip-btn" class="control-btn icon-btn pip-launch-btn" title="Abrir mini reproductor flotante" aria-label="Abrir mini reproductor flotante">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="8" height="7" rx="1.5" fill="currentColor" stroke="none"/></svg>
+        </button>
       </div>
       <div id="device-info">Conectando…</div>
     </div>
@@ -230,7 +232,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="auth.js?v=15"></script>
-  <script src="app.js?v=74"></script>
+  <script src="app.js?v=75"></script>
   <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
   <script src="ai.js?v=7"></script>
