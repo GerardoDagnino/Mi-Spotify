@@ -1290,7 +1290,7 @@ function activatePlaylistCard(id) {
 
 async function deletePlaylistFromLibrary(item, card) {
   const name = (item && item.name) ? item.name : 'esta playlist';
-  const ok = confirm('¿Eliminar "' + name + '" de tu biblioteca?\n\nEsto la quita de tus playlists (dejar de seguirla).');
+  const ok = confirm('¿Estas seguro de que quieres eliminar la playlist "' + name + '"?');
   if (!ok) return;
   try {
     await api('/v1/playlists/' + encodeURIComponent(item.id) + '/followers', { method: 'DELETE' });
