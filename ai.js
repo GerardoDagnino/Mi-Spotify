@@ -88,7 +88,7 @@
     if (!box) return;
     box.innerHTML = '';
     const chat = activeChat();
-    const items = (chat && chat.messages && chat.messages.length) ? chat.messages : [{ role: 'assistant', text: 'Hola, soy tu asistente IA. En que te ayudo?' }];
+    const items = (chat && chat.messages && chat.messages.length) ? chat.messages : [{ role: 'assistant', text: 'Hola, soy tu asistente IA. ¿En qué te ayudo?' }];
     items.forEach(m => {
       const row = document.createElement('div');
       row.className = 'ai-msg ' + (m.role === 'user' ? 'ai-msg-user' : 'ai-msg-bot');
