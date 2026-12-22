@@ -3929,8 +3929,8 @@ async function openMiniPlayer() {
       --cover: none;
       --pad: 10px;
       --pad-bottom: 0px;
-      --control: clamp(16px, 6.2vmax, 22px);
-      --main: clamp(30px, 13vmax, 48px);
+      --control: clamp(14px, min(6.5vmin, 7vw), 24px);
+      --main: clamp(28px, min(15vmin, 18vw), 52px);
       display: flex; flex-direction: column; padding: var(--pad) var(--pad) var(--pad-bottom);
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: #fff;
       background-color: #121212;
@@ -3944,9 +3944,9 @@ async function openMiniPlayer() {
     button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; }
     button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; border-radius: 4px; }
     .stage { position: relative; flex: 1 1 auto; min-height: 0; border-radius: 10px; overflow: hidden; background-color: #2a2a2a; background-image: var(--cover); background-position: center; background-size: cover; background-repeat: no-repeat; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
-    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 10px 10px 8px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
+    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 10px 10px 8px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
     .stage:hover .veil, .stage:focus-within .veil { opacity: 1; }
-    .controls { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--main); width: 100%; flex-wrap: wrap; }
+    .controls { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; align-content: center; gap: clamp(4px, 1.8vmin, 8px); min-height: 0; width: 100%; flex-wrap: wrap; }
     .controls button { width: var(--control); height: var(--control); flex: 0 0 auto; aspect-ratio: 1; color: #d9d9d9; opacity: .9; transition: color .15s, opacity .15s, transform .15s; }
     .controls button:hover { color: #fff; opacity: 1; transform: scale(1.08); }
     .controls button.on { color: #1ed760; }
@@ -3954,7 +3954,7 @@ async function openMiniPlayer() {
     .controls .main { width: var(--main); height: var(--main); flex: 0 0 var(--main); border-radius: 50%; background: #fff; color: #000; display: flex; align-items: center; justify-content: center; padding: 0; }
     .controls .main svg { width: 46%; height: 46%; }
     .controls .main:hover { color: #000; transform: scale(1.06); }
-    .volume-range { flex: 0 1 54px; min-width: 24px; max-width: 60px; width: 54px; }
+    .volume-range { flex: 0 1 clamp(28px, 14vw, 64px); min-width: 24px; max-width: 64px; width: clamp(28px, 14vw, 64px); }
     .times { display: flex; justify-content: space-between; font-size: 11px; color: #e6e6e6; font-variant-numeric: tabular-nums; }
     input[type=range] { --p: 0%; -webkit-appearance: none; appearance: none; height: 14px; margin: 2px 0 0; background: transparent; cursor: pointer; }
     input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--p), rgba(255,255,255,.3) var(--p)); }
@@ -3992,8 +3992,8 @@ async function openMiniPlayer() {
       .info { display: none; }
       .like-compact { display: block; }
       .stage { border-radius: 6px; }
-      .veil { justify-content: center; gap: 4px; padding: 6px; opacity: 1; }
-      .controls { flex: 0 1 auto; min-height: 0; }
+      .veil { justify-content: flex-end; gap: 4px; padding: 6px; opacity: 1; }
+      .controls { flex: 1 1 auto; min-height: 0; }
       .times { display: none; }
       .seek-area input { height: 10px; margin: 0; }
     }
