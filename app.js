@@ -1930,7 +1930,7 @@ function createArtistTrackCard(track, topUris, index) {
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'track-remove-btn';
-    removeButton.textContent = '?';
+    removeButton.textContent = '-';
     removeButton.title = 'Quitar de la playlist seleccionada';
     removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
     removeButton.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
@@ -2123,7 +2123,7 @@ function createHomeTrackCard(track, uris, index) {
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'track-remove-btn';
-    removeButton.textContent = '?';
+    removeButton.textContent = '-';
     removeButton.title = 'Quitar de la playlist seleccionada';
     removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
     removeButton.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
@@ -3035,7 +3035,7 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'track-remove-btn';
-    removeButton.textContent = '?';
+    removeButton.textContent = '-';
     removeButton.title = 'Quitar de la playlist seleccionada';
     removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
     removeButton.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
@@ -4118,7 +4118,7 @@ function renderMiniPlayer() {
   if (!pipNodes) return;
   const track = currentTrack;
   const artist = track ? (track.artists || []).map(item => item.name).join(', ') : '';
-  const label = track ? track.name + (artist ? ' ? ' + artist : '') : 'Nada reproduci?ndose';
+  const label = track ? track.name + (artist ? ' - ' + artist : '') : 'Nada reproduci?ndose';
   pipNodes.title.textContent = label;
   pipNodes.title.title = label;
   const images = (track && track.album && track.album.images) || [];
