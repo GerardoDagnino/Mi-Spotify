@@ -272,7 +272,7 @@ async function getLocalCatalog() {
 async function exportCatalog() {
   const button = document.getElementById('export-btn');
   button.disabled = true;
-  button.textContent = 'Exportandoâ€¦';
+  button.textContent = 'Exportando...';
   try {
     const playlists = await loadAllPlaylists();
     const catalog = { playlists: [] };
@@ -292,7 +292,7 @@ async function exportCatalog() {
         restricted: restricted,
         tracks: rows.map(row => asTrack(row.item) || asTrack(row.track)).filter(Boolean)
       });
-      document.getElementById('device-info').textContent = 'Exportandoâ€¦ ' + catalog.playlists.length + '/' + playlists.length;
+      document.getElementById('device-info').textContent = 'Exportando... ' + catalog.playlists.length + '/' + playlists.length;
     }
     const blob = new Blob([JSON.stringify(catalog, null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
@@ -737,8 +737,8 @@ async function runDiagnostics() {
   const results = [];
   const worker = getProxyUrl();
   panel.classList.remove('ok', 'fail');
-  summary.textContent = 'Probandoâ€¦';
-  time.textContent = 'Ejecutando pruebasâ€¦';
+  summary.textContent = 'Probando...';
+  time.textContent = 'Ejecutando pruebas...';
   list.innerHTML = '';
 
   try {
@@ -1405,7 +1405,7 @@ function createLibraryPlaylistCard(item) {
   edit.className = 'playlist-rename-btn';
   edit.title = 'Cambiar nombre';
   edit.setAttribute('aria-label', 'Cambiar nombre de la playlist');
-  edit.textContent = 'âœŽ';
+  edit.textContent = '✎';
   edit.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1418,7 +1418,7 @@ function createLibraryPlaylistCard(item) {
   del.className = 'playlist-delete-btn';
   del.title = 'Eliminar playlist';
   del.setAttribute('aria-label', 'Eliminar playlist');
-  del.textContent = 'Ã—';
+  del.textContent = '×';
   del.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -3927,7 +3927,7 @@ async function openMiniPlayer() {
     </div>
     <div class="info">
       <div class="meta">
-        <div class="title" id="pip-title">Nada reproduciéndose</div>
+        <div class="title" id="pip-title">Nada reproduci?ndose</div>
         <div class="src">Spotify Web</div>
       </div>
       <button class="like" data-act="toggleLike" id="pip-like" aria-label="Guardar en tu biblioteca">${PIP_ICONS.add}</button>
@@ -4118,7 +4118,7 @@ function renderMiniPlayer() {
   if (!pipNodes) return;
   const track = currentTrack;
   const artist = track ? (track.artists || []).map(item => item.name).join(', ') : '';
-  const label = track ? track.name + (artist ? ' â€¢ ' + artist : '') : 'Nada reproduciÃ©ndose';
+  const label = track ? track.name + (artist ? ' ? ' + artist : '') : 'Nada reproduci?ndose';
   pipNodes.title.textContent = label;
   pipNodes.title.title = label;
   const images = (track && track.album && track.album.images) || [];
