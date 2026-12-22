@@ -34,8 +34,8 @@ let directApiBlocked = false;
 let currentPlaylistTracks = null; // canciones de la playlist abierta (para filtrar/buscar)
 let searchDebounceTimer = null;
 let searchSuggestToken = 0;
-// Inactividad: si no suena mÃºsica durante un rato, preguntamos "Â¿Sigues ahÃ­?"
-// y, si no respondes, se cierra la sesiÃ³n.
+// Inactividad: si no suena m?sica durante un rato, preguntamos "?Sigues ah??"
+// y, si no respondes, se cierra la sesi?n.
 let appActive = false;
 let lastListenActivityAt = Date.now();
 let inactivityPromptShown = false;
@@ -73,20 +73,20 @@ function isForbidden(error) {
 }
 
 function activateOwner() {
-  const email = prompt('Correo de Spotify para activar el catÃ¡logo en este navegador:');
+  const email = prompt('Correo de Spotify para activar el cat?logo en este navegador:');
   if (!email) return;
   if (email.trim().toLowerCase() === OWNER_EMAIL) {
     localStorage.setItem(OWNER_KEY, OWNER_EMAIL);
-    alert('CatÃ¡logo activado en este navegador.');
+    alert('Cat?logo activado en este navegador.');
   } else {
-    alert('El correo no coincide con el dueÃ±o de la pÃ¡gina.');
+    alert('El correo no coincide con el due?o de la p?gina.');
   }
 }
 
 function showRestrictedNotice(container) {
   const notice = document.createElement('div');
   notice.className = 'offline-notice';
-  notice.textContent = 'Esta red bloquea api.spotify.com. El catÃ¡logo guardado solo estÃ¡ activo en el navegador de ' + OWNER_EMAIL + '.';
+  notice.textContent = 'Esta red bloquea api.spotify.com. El cat?logo guardado solo est? activo en el navegador de ' + OWNER_EMAIL + '.';
   container.prepend(notice);
 }
 
@@ -141,7 +141,7 @@ function recordRecentTrack(track) {
   if (!track || !track.uri || !track.uri.startsWith('spotify:track:')) return;
   const entry = {
     uri: track.uri,
-    name: track.name || 'Sin tÃ­tulo',
+    name: track.name || 'Sin t?tulo',
     artists: (track.artists || []).map(artist => ({ name: artist.name || '' })),
     album: {
       name: (track.album && track.album.name) || '',
@@ -160,7 +160,7 @@ function getRecentTracks() {
 function showOfflineNotice(container, message) {
   const notice = document.createElement('div');
   notice.className = 'offline-notice';
-  notice.textContent = 'Modo sin conexiÃ³n con la API: ' + message + '. Mostrando datos guardados en este navegador.';
+  notice.textContent = 'Modo sin conexi?n con la API: ' + message + '. Mostrando datos guardados en este navegador.';
   container.prepend(notice);
 }
 
@@ -300,7 +300,7 @@ async function exportCatalog() {
     link.download = 'catalog.json';
     link.click();
     URL.revokeObjectURL(link.href);
-    document.getElementById('device-info').textContent = 'CatÃ¡logo descargado: sÃºbelo a GitHub como catalog.json';
+    document.getElementById('device-info').textContent = 'Cat?logo descargado: s?belo a GitHub como catalog.json';
   } catch (error) {
     document.getElementById('device-info').textContent = error.message;
   } finally {
@@ -336,7 +336,7 @@ function clearAppDataAndReload() {
 }
 
 function showResetModal() {
-  const ok = window.confirm('Esto borrarÃ¡ los datos guardados de esta pÃ¡gina (sesiÃ³n, cachÃ© y ajustes) y la reiniciarÃ¡. Â¿Continuar?');
+  const ok = window.confirm('Esto borrar? los datos guardados de esta p?gina (sesi?n, cach? y ajustes) y la reiniciar?. ?Continuar?');
   if (ok) clearAppDataAndReload();
 }
 
@@ -353,10 +353,10 @@ function finishLogout() {
   }
 }
 
-// --- Inactividad: "Â¿Sigues ahÃ­?" tras media hora sin escuchar mÃºsica ---
+// --- Inactividad: "?Sigues ah??" tras media hora sin escuchar m?sica ---
 function markListeningActivity() {
   lastListenActivityAt = Date.now();
-  // Si vuelve a sonar mÃºsica mientras se muestra el aviso, lo damos por bueno.
+  // Si vuelve a sonar m?sica mientras se muestra el aviso, lo damos por bueno.
   if (inactivityPromptShown) confirmStillThere();
 }
 
@@ -494,7 +494,7 @@ async function createPlaylist() {
   } catch (createError) {
     const message = String(createError && createError.message || 'No se pudo crear la playlist.');
     if (/403|forbidden|scope|insufficient|permiso/i.test(message)) {
-      if (error) error.textContent = 'Spotify rechazÃ³ la creaciÃ³n (permiso/sesiÃ³n). Cierra sesiÃ³n y vuelve a entrar para renovar permisos, luego intenta de nuevo.';
+      if (error) error.textContent = 'Spotify rechaz? la creaci?n (permiso/sesi?n). Cierra sesi?n y vuelve a entrar para renovar permisos, luego intenta de nuevo.';
     } else {
       if (error) error.textContent = message;
     }
@@ -510,7 +510,7 @@ function openAddModal(track) {
   const list = document.getElementById('add-playlist-list');
   const error = document.getElementById('add-error');
   if (!modal || !list) return;
-  document.getElementById('add-track-name').textContent = track.name || 'CanciÃ³n';
+  document.getElementById('add-track-name').textContent = track.name || 'Canci?n';
   if (error) error.textContent = '';
   list.innerHTML = '';
 
@@ -525,7 +525,7 @@ function openAddModal(track) {
   if (!playlists.length) {
     const empty = document.createElement('p');
     empty.className = 'add-empty';
-    empty.textContent = 'No hay playlists disponibles para aÃ±adir.';
+    empty.textContent = 'No hay playlists disponibles para a?adir.';
     list.appendChild(empty);
   }
 
@@ -544,7 +544,7 @@ function openAddModal(track) {
       try {
         await addTrackToPlaylist(playlist, track);
         closeAddModal();
-        showToast('AÃ±adida a ' + (playlist.name || 'la playlist'));
+        showToast('A?adida a ' + (playlist.name || 'la playlist'));
       } catch (addError) {
         button.disabled = false;
         if (error) error.textContent = addError.message;
@@ -560,7 +560,7 @@ function openAddModal(track) {
 
 async function addTrackToPlaylist(playlist, track) {
   const uri = trackUriOf(track);
-  if (!uri.startsWith('spotify:track:')) throw new Error('Ese resultado no es una canciÃ³n.');
+  if (!uri.startsWith('spotify:track:')) throw new Error('Ese resultado no es una canci?n.');
   try {
     await api('/v1/playlists/' + encodeURIComponent(playlist.id) + '/items', {
       method: 'POST',
@@ -568,7 +568,7 @@ async function addTrackToPlaylist(playlist, track) {
     });
   } catch (error) {
     if (/403|forbidden|scope|permiso/i.test(error.message || '')) {
-      throw new Error('Tu sesiÃ³n no tiene permiso para modificar playlists. Cierra sesiÃ³n y vuelve a entrar para aceptar el permiso.');
+      throw new Error('Tu sesi?n no tiene permiso para modificar playlists. Cierra sesi?n y vuelve a entrar para aceptar el permiso.');
     }
     throw error;
   }
@@ -593,7 +593,7 @@ async function removeTrackFromPlaylist(playlist, track) {
     });
   } catch (error) {
     if (/403|forbidden|scope|permiso/i.test(error.message || '')) {
-      showToast('Tu sesiÃ³n no tiene permiso para modificar playlists. Cierra sesiÃ³n y vuelve a entrar.', true);
+      showToast('Tu sesi?n no tiene permiso para modificar playlists. Cierra sesi?n y vuelve a entrar.', true);
       return;
     }
     try {
@@ -703,7 +703,7 @@ function updateDiagSummary(results) {
   panel.classList.toggle('fail', failures > 0);
   panel.classList.toggle('ok', failures === 0 && passes > 0);
   summary.textContent = failures
-    ? failures + ' fallo' + (failures === 1 ? '' : 's') + ' Â· ' + passes + ' OK'
+    ? failures + ' fallo' + (failures === 1 ? '' : 's') + ' ? ' + passes + ' OK'
     : passes + ' OK';
   if (failures) {
     body.hidden = false;
@@ -742,57 +742,57 @@ async function runDiagnostics() {
   list.innerHTML = '';
 
   try {
-    await runDiagnostic(results, 'GitHub Pages Â· catalog.json', async () => {
+    await runDiagnostic(results, 'GitHub Pages ? catalog.json', async () => {
       const response = await fetch('catalog.json?diag=' + Date.now(), { cache: 'no-store' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
-      return 'HTTP 200 Â· ' + ((data.playlists || []).length) + ' playlists';
+      return 'HTTP 200 ? ' + ((data.playlists || []).length) + ' playlists';
     });
 
-    await runDiagnostic(results, 'Spotify directo Â· sin token', async () => {
+    await runDiagnostic(results, 'Spotify directo ? sin token', async () => {
       const probe = await diagFetch(DIAG_SPOTIFY_URL);
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· alcanzable';
+      return 'HTTP ' + probe.status + ' ? alcanzable';
     });
 
-    await runDiagnostic(results, 'Spotify directo Â· preflight', async () => {
+    await runDiagnostic(results, 'Spotify directo ? preflight', async () => {
       const probe = await diagFetch(DIAG_SPOTIFY_URL, {
         headers: { Authorization: 'Bearer diagnostico' }
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· preflight permitido';
+      return 'HTTP ' + probe.status + ' ? preflight permitido';
     });
 
-    await runDiagnostic(results, 'Worker Â· GET sin token', async () => {
+    await runDiagnostic(results, 'Worker ? GET sin token', async () => {
       const probe = await diagFetch(worker + '?url=' + encodeURIComponent(DIAG_SPOTIFY_URL));
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· Worker alcanzable';
+      return 'HTTP ' + probe.status + ' ? alcanzable';
     });
 
-    await runDiagnostic(results, 'Worker Â· GET con Authorization', async () => {
+    await runDiagnostic(results, 'Worker ? GET con Authorization', async () => {
       const probe = await diagFetch(worker + '?url=' + encodeURIComponent(DIAG_SPOTIFY_URL), {
         headers: { Authorization: 'Bearer diagnostico' }
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· preflight al Worker permitido';
+      return 'HTTP ' + probe.status + ' ? preflight al Worker permitido';
     });
 
-    await runDiagnostic(results, 'Worker Â· POST sin preflight', async () => {
+    await runDiagnostic(results, 'Worker ? POST sin preflight', async () => {
       const probe = await diagFetch(worker + '/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({ url: DIAG_SPOTIFY_URL, method: 'GET', t: encodeToken('diagnostico') })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
-        throw new Error('HTTP ' + probe.status + ' Â· falta desplegar el nuevo /proxy');
+        throw new Error('HTTP ' + probe.status + ' ? falta desplegar el nuevo /proxy');
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· modo simple funcionando';
+      return 'HTTP ' + probe.status + ' ? modo simple funcionando';
     });
 
-    await runDiagnostic(results, 'Echo Â· token real', async () => {
+    await runDiagnostic(results, 'Echo ? token real', async () => {
       const token = await getValidAccessToken();
-      if (!token) return { kind: 'info', detail: 'Sin sesiÃ³n iniciada todavÃ­a.' };
+      if (!token) return { kind: 'info', detail: 'Sin sesi?n iniciada todav?a.' };
       const probe = await diagFetch(worker + '/echo', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
@@ -800,11 +800,11 @@ async function runDiagnostics() {
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       const data = JSON.parse(probe.text);
-      if (!data.ok) throw new Error('El Worker no confirmÃ³ el eco.');
-      return 'HTTP ' + probe.status + ' Â· ' + data.length + ' caracteres';
+      if (!data.ok) throw new Error('El Worker no confirm? el eco.');
+      return 'HTTP ' + probe.status + ' ? ' + data.length + ' caracteres';
     });
 
-    await runDiagnostic(results, 'Echo Â· alta entropÃ­a', async () => {
+    await runDiagnostic(results, 'Echo ? alta entrop?a', async () => {
       const probe = await diagFetch(worker + '/echo', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
@@ -812,13 +812,13 @@ async function runDiagnostics() {
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       const data = JSON.parse(probe.text);
-      if (!data.ok) throw new Error('El Worker no confirmÃ³ el eco.');
-      return 'HTTP ' + probe.status + ' Â· ' + data.length + ' caracteres aleatorios';
+      if (!data.ok) throw new Error('El Worker no confirm? el eco.');
+      return 'HTTP ' + probe.status + ' ? ' + data.length + ' caracteres aleatorios';
     });
 
     await runDiagnostic(results, 'Echo Â· token en 3 partes', async () => {
       const token = await getValidAccessToken();
-      if (!token) return { kind: 'info', detail: 'Sin sesiÃ³n iniciada todavÃ­a.' };
+      if (!token) return { kind: 'info', detail: 'Sin sesi?n iniciada todav?a.' };
       const encoded = encodeToken(token);
       const size = Math.ceil(encoded.length / 3);
       const parts = [
@@ -853,19 +853,19 @@ async function runDiagnostics() {
         body: body.toString()
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· alcanzable';
+      return 'HTTP ' + probe.status + ' ? alcanzable';
     });
 
     await runDiagnostic(results, 'SesiÃ³n Spotify Â· token plano', async () => {
       const token = await getValidAccessToken();
-      if (!token) return { kind: 'info', detail: 'Sin sesiÃ³n iniciada todavÃ­a.' };
+      if (!token) return { kind: 'info', detail: 'Sin sesi?n iniciada todav?a.' };
       const probe = await diagFetch(worker + '/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', token: token })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
-        throw new Error('HTTP ' + probe.status + ' Â· falta desplegar el nuevo /proxy');
+        throw new Error('HTTP ' + probe.status + ' ? falta desplegar el nuevo /proxy');
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       if (probe.status === 401) throw new Error('HTTP 401 Â· token rechazado');
@@ -874,14 +874,14 @@ async function runDiagnostics() {
 
     await runDiagnostic(results, 'SesiÃ³n Spotify Â· token ofuscado', async () => {
       const token = await getValidAccessToken();
-      if (!token) return { kind: 'info', detail: 'Sin sesiÃ³n iniciada todavÃ­a.' };
+      if (!token) return { kind: 'info', detail: 'Sin sesi?n iniciada todav?a.' };
       const probe = await diagFetch(worker + '/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', t: encodeToken(token) })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
-        throw new Error('HTTP ' + probe.status + ' Â· falta desplegar el nuevo /proxy');
+        throw new Error('HTTP ' + probe.status + ' ? falta desplegar el nuevo /proxy');
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       if (probe.status === 401) throw new Error('HTTP 401 Â· token rechazado');
@@ -890,7 +890,7 @@ async function runDiagnostics() {
 
     await runDiagnostic(results, 'SesiÃ³n Spotify Â· respuesta codificada', async () => {
       const token = await getValidAccessToken();
-      if (!token) return { kind: 'info', detail: 'Sin sesiÃ³n iniciada todavÃ­a.' };
+      if (!token) return { kind: 'info', detail: 'Sin sesi?n iniciada todav?a.' };
       const probe = await diagFetch(worker + '/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
@@ -922,7 +922,7 @@ async function runDiagnostics() {
     await runDiagnostic(results, 'Deezer Â· bÃºsqueda', async () => {
       const probe = await diagFetch('https://api.deezer.com/search?q=diagnostico&limit=1');
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' Â· alcanzable';
+      return 'HTTP ' + probe.status + ' ? alcanzable';
     });
   } finally {
     time.textContent = 'Ãšltima prueba: ' + new Date().toLocaleTimeString();
