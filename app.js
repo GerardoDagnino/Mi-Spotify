@@ -3944,9 +3944,9 @@ async function openMiniPlayer() {
     button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; }
     button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; border-radius: 4px; }
     .stage { position: relative; flex: 1 1 auto; min-height: 0; border-radius: 10px; overflow: hidden; background-color: #2a2a2a; background-image: var(--cover); background-position: center; background-size: cover; background-repeat: no-repeat; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
-    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; padding: 10px 10px 6px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
+    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 10px 10px 8px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
     .stage:hover .veil, .stage:focus-within .veil { opacity: 1; }
-    .controls { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: var(--main); }
+    .controls { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--main); width: 100%; flex-wrap: wrap; }
     .controls button { width: var(--control); height: var(--control); flex: 0 0 auto; aspect-ratio: 1; color: #d9d9d9; opacity: .9; transition: color .15s, opacity .15s, transform .15s; }
     .controls button:hover { color: #fff; opacity: 1; transform: scale(1.08); }
     .controls button.on { color: #1ed760; }
