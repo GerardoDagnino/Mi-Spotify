@@ -3895,15 +3895,17 @@ async function openMiniPlayer() {
     <div class="stage" id="pip-stage" title="Doble clic para restaurar el tamaño">
       <div class="veil">
         <div class="controls">
-          <button data-act="toggleMute" id="pip-vol" aria-label="Silenciar">${PIP_ICONS.vol}</button>
-          <input type="range" id="pip-volume" class="volume-range" min="0" max="100" value="80" aria-label="Volumen">
+          <button data-act="restoreSize" id="pip-restore" class="restore-btn" title="Restaurar tamaño" aria-label="Restaurar tamaño">${PIP_ICONS.expand}</button>
+          <div class="volume-wrap">
+            <button data-act="toggleMute" id="pip-vol" aria-label="Silenciar">${PIP_ICONS.vol}</button>
+            <input type="range" id="pip-volume" class="volume-range" min="0" max="100" value="80" aria-label="Volumen">
+          </div>
           <button data-act="toggleShuffle" id="pip-shuffle" aria-label="Aleatorio">${PIP_ICONS.shuffle}</button>
           <button data-act="prev" aria-label="Anterior">${PIP_ICONS.prev}</button>
           <button class="main" data-act="togglePlay" id="pip-play" aria-label="Reproducir o pausar">${PIP_ICONS.play}</button>
           <button data-act="next" aria-label="Siguiente">${PIP_ICONS.next}</button>
           <button data-act="toggleRepeat" id="pip-repeat" aria-label="Repetir">${PIP_ICONS.repeat}</button>
           <button data-act="share" aria-label="Copiar enlace">${PIP_ICONS.share}</button>
-          <button data-act="restoreSize" id="pip-restore" title="Restaurar tamaño" aria-label="Restaurar tamaño">${PIP_ICONS.expand}</button>
           <button class="like-compact" data-act="toggleLike" id="pip-like-compact" title="Guardar en tu biblioteca" aria-label="Guardar en tu biblioteca">${PIP_ICONS.add}</button>
         </div>
         <div class="seek-area">
@@ -3944,8 +3946,10 @@ async function openMiniPlayer() {
     button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; }
     button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; border-radius: 4px; }
     .stage { position: relative; flex: 1 1 auto; min-height: 0; border-radius: 10px; overflow: hidden; background-color: #2a2a2a; background-image: var(--cover); background-position: center; background-size: cover; background-repeat: no-repeat; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
-    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 10px 10px 8px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
+    .veil { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 34px 10px 8px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
     .stage:hover .veil, .stage:focus-within .veil { opacity: 1; }
+    .restore-btn { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; color: #d9d9d9; opacity: .9; z-index: 2; }
+    .restore-btn:hover { color: #fff; opacity: 1; transform: scale(1.08); }
     .controls { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; align-content: center; gap: clamp(4px, 1.8vmin, 8px); min-height: 0; width: 100%; flex-wrap: wrap; }
     .controls button { width: var(--control); height: var(--control); flex: 0 0 auto; aspect-ratio: 1; color: #d9d9d9; opacity: .9; transition: color .15s, opacity .15s, transform .15s; }
     .controls button:hover { color: #fff; opacity: 1; transform: scale(1.08); }
@@ -3954,7 +3958,9 @@ async function openMiniPlayer() {
     .controls .main { width: var(--main); height: var(--main); flex: 0 0 var(--main); border-radius: 50%; background: #fff; color: #000; display: flex; align-items: center; justify-content: center; padding: 0; }
     .controls .main svg { width: 46%; height: 46%; }
     .controls .main:hover { color: #000; transform: scale(1.06); }
-    .volume-range { flex: 0 1 clamp(28px, 14vw, 64px); min-width: 24px; max-width: 64px; width: clamp(28px, 14vw, 64px); }
+    .volume-wrap { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; min-width: 0; }
+    .volume-range { width: 0; min-width: 0; max-width: 0; opacity: 0; margin: 0; padding: 0; pointer-events: none; transition: width .18s ease, max-width .18s ease, opacity .18s ease, margin .18s ease; }
+    .volume-wrap:hover .volume-range, .volume-wrap:focus-within .volume-range { width: clamp(28px, 14vw, 64px); max-width: 64px; opacity: 1; margin-left: 4px; pointer-events: auto; }
     .times { display: flex; justify-content: space-between; font-size: 11px; color: #e6e6e6; font-variant-numeric: tabular-nums; }
     input[type=range] { --p: 0%; -webkit-appearance: none; appearance: none; height: 14px; margin: 2px 0 0; background: transparent; cursor: pointer; }
     input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--p), rgba(255,255,255,.3) var(--p)); }
@@ -3978,9 +3984,8 @@ async function openMiniPlayer() {
     .like-compact.saved { color: #1ed760; }
     @media (max-width: 260px), (max-height: 260px) {
       body { --pad: 6px; --control: clamp(14px, 5.5vmax, 18px); --main: clamp(28px, 12vmax, 42px); }
-      .veil { padding: 8px 8px 6px; opacity: 1; }
+      .veil { padding: 28px 8px 6px; opacity: 1; }
       .controls { gap: 3px; }
-      .volume-range { flex-basis: 38px; min-width: 22px; }
       .info { padding: 6px 2px 4px; gap: 6px; }
       .title { font-size: 13px; }
       .src { font-size: 10px; }
@@ -3992,22 +3997,24 @@ async function openMiniPlayer() {
       .info { display: none; }
       .like-compact { display: block; }
       .stage { border-radius: 6px; }
-      .veil { justify-content: flex-end; gap: 4px; padding: 6px; opacity: 1; }
+      .veil { justify-content: flex-end; gap: 4px; padding: 24px 6px 6px; opacity: 1; }
+      .restore-btn { top: 4px; right: 4px; width: 16px; height: 16px; }
       .controls { flex: 1 1 auto; min-height: 0; }
       .times { display: none; }
       .seek-area input { height: 10px; margin: 0; }
+      .volume-wrap:hover .volume-range, .volume-wrap:focus-within .volume-range { width: 34px; max-width: 34px; }
     }
     @media (max-width: 210px) {
       .controls { flex-wrap: wrap; justify-content: center; gap: 4px 6px; }
       .controls .main { order: -1; width: var(--main); height: var(--main); flex-basis: var(--main); }
-      .volume-range { width: 42px; flex-basis: 42px; }
+      .volume-wrap:hover .volume-range, .volume-wrap:focus-within .volume-range { width: 42px; max-width: 42px; }
     }
     @media (max-width: 160px) {
       body { --control: 15px; --main: 30px; }
       .controls { gap: 4px 5px; }
       .controls button:not(.main) { width: var(--control); height: var(--control); }
       .controls .main { width: var(--main); height: var(--main); flex-basis: var(--main); }
-      .volume-range { min-width: 20px; flex-basis: 24px; width: 24px; }
+      .volume-wrap:hover .volume-range, .volume-wrap:focus-within .volume-range { width: 24px; max-width: 24px; }
       .title { font-size: 11px; }
       .like { display: none; }
       .like-compact { width: 16px; height: 16px; }
