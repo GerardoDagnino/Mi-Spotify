@@ -1907,7 +1907,7 @@ function createArtistTrackCard(track, topUris, index) {
   side.className = 'artist-track-side';
   const membership = document.createElement('span');
   membership.className = 'track-membership';
-  membership.textContent = 'âœ“';
+  membership.textContent = '?';
   membership.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
   const duration = document.createElement('span');
   duration.className = 'artist-track-duration';
@@ -1930,7 +1930,7 @@ function createArtistTrackCard(track, topUris, index) {
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'track-remove-btn';
-    removeButton.textContent = 'âˆ’';
+    removeButton.textContent = '?';
     removeButton.title = 'Quitar de la playlist seleccionada';
     removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
     removeButton.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
@@ -2103,7 +2103,7 @@ function createHomeTrackCard(track, uris, index) {
   side.className = 'home-track-side';
   const membership = document.createElement('span');
   membership.className = 'track-membership';
-  membership.textContent = 'âœ“';
+  membership.textContent = '?';
   membership.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
   const actions = document.createElement('div');
   actions.className = 'track-actions';
@@ -2123,7 +2123,7 @@ function createHomeTrackCard(track, uris, index) {
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'track-remove-btn';
-    removeButton.textContent = 'âˆ’';
+    removeButton.textContent = '?';
     removeButton.title = 'Quitar de la playlist seleccionada';
     removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
     removeButton.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
@@ -3008,7 +3008,7 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
 
   const membership = document.createElement('span');
   membership.className = 'track-membership';
-  membership.textContent = 'âœ“';
+  membership.textContent = '?';
   membership.title = 'Ya estÃ¡ en la playlist seleccionada';
   membership.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
 
@@ -3035,7 +3035,7 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'track-remove-btn';
-    removeButton.textContent = 'âˆ’';
+    removeButton.textContent = '?';
     removeButton.title = 'Quitar de la playlist seleccionada';
     removeButton.setAttribute('aria-label', 'Quitar de la playlist seleccionada');
     removeButton.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
