@@ -63,7 +63,7 @@ async function startLogin(scopes) {
   });
   if (scopes.length) params.set('scope', scopes.join(' '));
 
-  window.location.href = 'https://accounts.spotify.com/authorize?' + params.toString();
+  window.location.href = 'https://accounts.spotify.com/authorize' + params.toString();
 }
 
 function parseCallback() {

@@ -402,7 +402,7 @@ function getWorkerBase() {
     renderResults([]);
 
     const workerBase = getWorkerBase();
-    const url = workerBase + '/youtube-search?q=' + encodeURIComponent(query);
+    const url = workerBase + '/youtube-searchq=' + encodeURIComponent(query);
 
     let response;
     try {
@@ -485,7 +485,7 @@ function getWorkerBase() {
   }
 
   function workerProxyVideoUrl(mediaUrl) {
-    return getWorkerBase() + '/youtube-video?url=' + encodeURIComponent(mediaUrl);
+    return getWorkerBase() + '/youtube-videourl=' + encodeURIComponent(mediaUrl);
   }
 
   async function attemptPlanB(videoId, reason) {
@@ -495,7 +495,7 @@ function getWorkerBase() {
     setStatus('Este video esta tardando/bloqueado. Intentando abrir por plan B (ruta alternativa)...');
     showDiag(buildDiagnosticText('plan-b:' + (reason || 'auto')) + '\n\nPlan B: buscando stream alternativo por el worker...');
     try {
-      const r = await fetch(getWorkerBase() + '/youtube-stream?id=' + encodeURIComponent(videoId), { method: 'GET' });
+      const r = await fetch(getWorkerBase() + '/youtube-streamid=' + encodeURIComponent(videoId), { method: 'GET' });
       const text = await r.text();
       let data = null;
       try { data = JSON.parse(text); } catch (e) { data = null; }

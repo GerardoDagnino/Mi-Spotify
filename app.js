@@ -34,7 +34,7 @@ let directApiBlocked = false;
 let currentPlaylistTracks = null; // canciones de la playlist abierta (para filtrar/buscar)
 let searchDebounceTimer = null;
 let searchSuggestToken = 0;
-// Inactividad: si no suena música durante un rato, preguntamos "¿Sigues ahí?"
+// Inactividad: si no suena música durante un rato, preguntamos "¿Sigues ahí"
 // y, si no respondes, se cierra la sesión.
 let appActive = false;
 let lastListenActivityAt = Date.now();
@@ -261,7 +261,7 @@ async function getLocalCatalog() {
   if (!isOwnerBrowser()) return { playlists: [] };
   if (localCatalog) return localCatalog;
   try {
-    const response = await fetch('catalog.json?v=2');
+    const response = await fetch('catalog.jsonv=2');
     localCatalog = response.ok ? await response.json() : { playlists: [] };
   } catch (error) {
     localCatalog = { playlists: [] };
@@ -332,11 +332,11 @@ function clearAppDataAndReload() {
   try { sessionStorage.clear(); } catch (error) {}
   try { localStorage.clear(); } catch (error) {}
   try { apiGetCache.clear(); } catch (error) {}
-  location.replace(location.pathname + '?reset=' + Date.now());
+  location.replace(location.pathname + 'reset=' + Date.now());
 }
 
 function showResetModal() {
-  const ok = window.confirm('Esto borrará los datos guardados de esta página (sesión, caché y ajustes) y la reiniciará. ¿Continuar?');
+  const ok = window.confirm('Esto borrará los datos guardados de esta página (sesión, caché y ajustes) y la reiniciará. ¿Continuar');
   if (ok) clearAppDataAndReload();
 }
 
@@ -353,7 +353,7 @@ function finishLogout() {
   }
 }
 
-// --- Inactividad: "¿Sigues ahí?" tras media hora sin escuchar música ---
+// --- Inactividad: "¿Sigues ahí" tras media hora sin escuchar música ---
 function markListeningActivity() {
   lastListenActivityAt = Date.now();
   // Si vuelve a sonar música mientras se muestra el aviso, lo damos por bueno.
@@ -431,7 +431,7 @@ async function createPlaylist() {
   const button = document.getElementById('create-confirm');
   const name = nameInput ? nameInput.value.trim() : '';
   if (!name) {
-    if (error) error.textContent = 'Escribe un nombre para la playlist.';
+    if (error) error.textContent = 'Escribí un nombre para la playlist.';
     if (nameInput) nameInput.focus();
     return;
   }
@@ -494,7 +494,7 @@ async function createPlaylist() {
   } catch (createError) {
     const message = String(createError && createError.message || 'No se pudo crear la playlist.');
     if (/403|forbidden|scope|insufficient|permiso/i.test(message)) {
-      if (error) error.textContent = 'Spotify rechaz? la creación (permiso/sesión). Cierra sesión y vuelve a entrar para renovar permisos, luego intenta de nuevo.';
+      if (error) error.textContent = 'Spotify rechaz la creación (permiso/sesión). Cierra sesión y vuelve a entrar para renovar permisos, luego intenta de nuevo.';
     } else {
       if (error) error.textContent = message;
     }
@@ -630,7 +630,7 @@ async function removeTrackFromPlaylist(playlist, track) {
   showToast('Quitada de ' + (playlist.name || 'la playlist'));
 }
 
-const DIAG_SPOTIFY_URL = 'https://api.spotify.com/v1/search?q=diagnostico&type=track&limit=1';
+const DIAG_SPOTIFY_URL = 'https://api.spotify.com/v1/searchq=diagnostico&type=track&limit=1';
 let diagnosticsRunning = false;
 
 function encodeToken(token) {
@@ -743,16 +743,16 @@ async function runDiagnostics() {
 
   try {
     await runDiagnostic(results, 'GitHub Pages ? catalog.json', async () => {
-      const response = await fetch('catalog.json?diag=' + Date.now(), { cache: 'no-store' });
+      const response = await fetch('catalog.jsondiag=' + Date.now(), { cache: 'no-store' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
-      return 'HTTP 200 ? ' + ((data.playlists || []).length) + ' playlists';
+      return 'HTTP 200  ' + ((data.playlists || []).length) + ' playlists';
     });
 
     await runDiagnostic(results, 'Spotify directo ? sin token', async () => {
       const probe = await diagFetch(DIAG_SPOTIFY_URL);
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? alcanzable';
+      return 'HTTP ' + probe.status + '  alcanzable';
     });
 
     await runDiagnostic(results, 'Spotify directo ? preflight', async () => {
@@ -760,21 +760,21 @@ async function runDiagnostics() {
         headers: { Authorization: 'Bearer diagnostico' }
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? preflight permitido';
+      return 'HTTP ' + probe.status + '  preflight permitido';
     });
 
     await runDiagnostic(results, 'Worker ? GET sin token', async () => {
-      const probe = await diagFetch(worker + '?url=' + encodeURIComponent(DIAG_SPOTIFY_URL));
+      const probe = await diagFetch(worker + 'url=' + encodeURIComponent(DIAG_SPOTIFY_URL));
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? alcanzable';
+      return 'HTTP ' + probe.status + '  Worker alcanzable';
     });
 
     await runDiagnostic(results, 'Worker ? GET con Authorization', async () => {
-      const probe = await diagFetch(worker + '?url=' + encodeURIComponent(DIAG_SPOTIFY_URL), {
+      const probe = await diagFetch(worker + 'url=' + encodeURIComponent(DIAG_SPOTIFY_URL), {
         headers: { Authorization: 'Bearer diagnostico' }
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? preflight al Worker permitido';
+      return 'HTTP ' + probe.status + '  preflight al Worker permitido';
     });
 
     await runDiagnostic(results, 'Worker ? POST sin preflight', async () => {
@@ -784,10 +784,10 @@ async function runDiagnostics() {
         body: JSON.stringify({ url: DIAG_SPOTIFY_URL, method: 'GET', t: encodeToken('diagnostico') })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
-        throw new Error('HTTP ' + probe.status + ' ? falta desplegar el nuevo /proxy');
+        throw new Error('HTTP ' + probe.status + '  falta desplegar el nuevo /proxy');
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? modo simple funcionando';
+      return 'HTTP ' + probe.status + '  modo simple funcionando';
     });
 
     await runDiagnostic(results, 'Echo ? token real', async () => {
@@ -801,7 +801,7 @@ async function runDiagnostics() {
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       const data = JSON.parse(probe.text);
       if (!data.ok) throw new Error('El Worker no confirmó el eco.');
-      return 'HTTP ' + probe.status + ' ? ' + data.length + ' caracteres';
+      return 'HTTP ' + probe.status + '  ' + data.length + ' caracteres';
     });
 
     await runDiagnostic(results, 'Echo ? alta entropía', async () => {
@@ -813,10 +813,10 @@ async function runDiagnostics() {
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
       const data = JSON.parse(probe.text);
       if (!data.ok) throw new Error('El Worker no confirmó el eco.');
-      return 'HTTP ' + probe.status + ' ? ' + data.length + ' caracteres aleatorios';
+      return 'HTTP ' + probe.status + '  ' + data.length + ' caracteres aleatorios';
     });
 
-    await runDiagnostic(results, 'Echo Â· token en 3 partes', async () => {
+    await runDiagnostic(results, 'Echo ? token en 3 partes', async () => {
       const token = await getValidAccessToken();
       if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
       const encoded = encodeToken(token);
@@ -836,12 +836,12 @@ async function runDiagnostics() {
           throw new Error('Parte ' + (index + 1) + ': respuesta no JSON (HTTP ' + probe.status + ')');
         }
         const data = JSON.parse(probe.text);
-        if (!data.ok) throw new Error('Parte ' + (index + 1) + ': el Worker no confirmÃ³ el eco.');
+        if (!data.ok) throw new Error('Parte ' + (index + 1) + ': el Worker no confirm? el eco.');
       }
-      return '3/3 partes Â· el token troceado pasa';
+      return '3/3 partes ? el token troceado pasa';
     });
 
-    await runDiagnostic(results, 'Token refresh Â· accounts.spotify.com', async () => {
+    await runDiagnostic(results, 'Token refresh ? accounts.spotify.com', async () => {
       const body = new URLSearchParams({
         grant_type: 'refresh_token',
         refresh_token: 'diagnostico',
@@ -853,10 +853,10 @@ async function runDiagnostics() {
         body: body.toString()
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? alcanzable';
+      return 'HTTP ' + probe.status + '  alcanzable';
     });
 
-    await runDiagnostic(results, 'SesiÃ³n Spotify Â· token plano', async () => {
+    await runDiagnostic(results, 'Sesión Spotify ? token plano', async () => {
       const token = await getValidAccessToken();
       if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
       const probe = await diagFetch(worker + '/proxy', {
@@ -865,14 +865,14 @@ async function runDiagnostics() {
         body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', token: token })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
-        throw new Error('HTTP ' + probe.status + ' ? falta desplegar el nuevo /proxy');
+        throw new Error('HTTP ' + probe.status + '  falta desplegar el nuevo /proxy');
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      if (probe.status === 401) throw new Error('HTTP 401 Â· token rechazado');
-      return 'HTTP ' + probe.status + ' Â· API con sesiÃ³n';
+      if (probe.status === 401) throw new Error('HTTP 401 ? token rechazado');
+      return 'HTTP ' + probe.status + ' ? API con sesión';
     });
 
-    await runDiagnostic(results, 'SesiÃ³n Spotify Â· token ofuscado', async () => {
+    await runDiagnostic(results, 'Sesión Spotify ? token ofuscado', async () => {
       const token = await getValidAccessToken();
       if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
       const probe = await diagFetch(worker + '/proxy', {
@@ -881,14 +881,14 @@ async function runDiagnostics() {
         body: JSON.stringify({ url: 'https://api.spotify.com/v1/me', method: 'GET', t: encodeToken(token) })
       });
       if (probe.status === 404 || probe.status === 405 || /Invalid target/i.test(probe.text)) {
-        throw new Error('HTTP ' + probe.status + ' ? falta desplegar el nuevo /proxy');
+        throw new Error('HTTP ' + probe.status + '  falta desplegar el nuevo /proxy');
       }
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      if (probe.status === 401) throw new Error('HTTP 401 Â· token rechazado');
-      return 'HTTP ' + probe.status + ' Â· API con sesiÃ³n';
+      if (probe.status === 401) throw new Error('HTTP 401 ? token rechazado');
+      return 'HTTP ' + probe.status + ' ? API con sesión';
     });
 
-    await runDiagnostic(results, 'SesiÃ³n Spotify Â· respuesta codificada', async () => {
+    await runDiagnostic(results, 'Sesión Spotify ? respuesta codificada', async () => {
       const token = await getValidAccessToken();
       if (!token) return { kind: 'info', detail: 'Sin sesión iniciada todavía.' };
       const probe = await diagFetch(worker + '/proxy', {
@@ -902,12 +902,12 @@ async function runDiagnostics() {
         })
       });
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      if (probe.status !== 200) throw new Error('HTTP ' + probe.status + ' Â· el Worker no codificÃ³ la respuesta');
-      return 'HTTP 200 Â· respuesta de Spotify codificada';
+      if (probe.status !== 200) throw new Error('HTTP ' + probe.status + ' ? el Worker no codific? la respuesta');
+      return 'HTTP 200 ? respuesta de Spotify codificada';
     });
 
-    await runDiagnostic(results, 'Ãšltima peticiÃ³n Â· API', async () => {
-      if (!lastApiDebug) return { kind: 'info', detail: 'TodavÃ­a no se hizo una peticiÃ³n de la app.' };
+    await runDiagnostic(results, '?ltima petición ? API', async () => {
+      if (!lastApiDebug) return { kind: 'info', detail: 'Todavía no se hizo una petición de la app.' };
       const parts = [
         lastApiDebug.path,
         'intentos ' + lastApiDebug.attempts,
@@ -916,16 +916,16 @@ async function runDiagnostics() {
         'resultado: ' + (lastApiDebug.status || lastApiDebug.error || 'sin dato'),
         lastApiDebug.ms + ' ms'
       ];
-      return parts.join(' Â· ');
+      return parts.join(' ? ');
     });
 
-    await runDiagnostic(results, 'Deezer Â· bÃºsqueda', async () => {
-      const probe = await diagFetch('https://api.deezer.com/search?q=diagnostico&limit=1');
+    await runDiagnostic(results, 'Deezer ? búsqueda', async () => {
+      const probe = await diagFetch('https://api.deezer.com/searchq=diagnostico&limit=1');
       if (!/json/i.test(probe.type)) throw new Error('Respuesta no JSON: HTTP ' + probe.status);
-      return 'HTTP ' + probe.status + ' ? alcanzable';
+      return 'HTTP ' + probe.status + '  alcanzable';
     });
   } finally {
-    time.textContent = 'Ãšltima prueba: ' + new Date().toLocaleTimeString();
+    time.textContent = '?ltima prueba: ' + new Date().toLocaleTimeString();
     updateDiagSummary(results);
     diagnosticsRunning = false;
   }
@@ -1030,7 +1030,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const code = parseCallback();
     if (code) await exchangeCode(code);
   } catch (error) {
-    document.getElementById('login-error').textContent = 'No se pudo iniciar sesiÃ³n: ' + error.message;
+    document.getElementById('login-error').textContent = 'No se pudo iniciar sesión: ' + error.message;
   }
 
   if (getTokens()) {
@@ -1065,7 +1065,7 @@ async function showApp() {
   resetButton.type = 'button';
   resetButton.className = 'small ghost';
   resetButton.textContent = 'Reiniciar';
-  resetButton.title = 'Borra datos guardados de esta pÃ¡gina y la reinicia';
+  resetButton.title = 'Borra datos guardados de esta página y la reinicia';
   resetButton.addEventListener('click', showResetModal);
   userArea.appendChild(resetButton);
   const logoutButton = document.createElement('button');
@@ -1140,7 +1140,7 @@ async function parseApiResponse(response, path) {
     return JSON.parse(text);
   } catch (error) {
     if (!isJsonResponse(response)) {
-      throw new Error('La red devolviÃ³ una pÃ¡gina de bloqueo en lugar de datos de Spotify (HTTP ' + response.status + ').');
+      throw new Error('La red devolvi? una página de bloqueo en lugar de datos de Spotify (HTTP ' + response.status + ').');
     }
     return text;
   }
@@ -1148,7 +1148,7 @@ async function parseApiResponse(response, path) {
 
 async function api(path, options = {}) {
   const token = await getValidAccessToken();
-  if (!token) throw new Error('SesiÃ³n caducada: vuelve a entrar con Spotify.');
+  if (!token) throw new Error('Sesión caducada: vuelve a entrar con Spotify.');
   const url = path === '/v1' || path.startsWith('/v1/')
     ? 'https://api.spotify.com' + path
     : 'https://api.spotify.com/v1' + path;
@@ -1173,15 +1173,15 @@ async function api(path, options = {}) {
     ms: 0
   };
 
-  // Ojo: esta comprobaciÃ³n de cachÃ© va despuÃ©s de declarar "started"/"debug";
-  // antes provocaba un error de inicializaciÃ³n en la segunda bÃºsqueda idÃ©ntica.
+  // Ojo: esta comprobación de caché va después de declarar "started"/"debug";
+  // antes provocaba un error de inicialización en la segunda búsqueda idéntica.
   // Solo cacheamos peticiones GET: los PUT/POST (aunque no lleven cuerpo, como
-  // shuffle o repeat) deben llegar siempre a Spotify y no leerse de la cachÃ©.
+  // shuffle o repeat) deben llegar siempre a Spotify y no leerse de la caché.
   const isGetRequest = !options.method || options.method.toUpperCase() === 'GET';
   if (!options.bypassCache && isGetRequest) {
     const cached = apiGetCache.get(url);
     if (cached !== undefined) {
-      debug.status = 'HTTP 200 (cachÃ©)';
+      debug.status = 'HTTP 200 (caché)';
       debug.ms = Date.now() - started;
       lastApiDebug = debug;
       return cached;
@@ -1248,7 +1248,7 @@ async function api(path, options = {}) {
       if (!legacyTried && lastResponse && (lastResponse.status === 404 || lastResponse.status === 405)) {
         legacyTried = true;
         try {
-          const legacy = await fetchWithTimeout(proxy + '?url=' + encodeURIComponent(url), directInit, 12000);
+          const legacy = await fetchWithTimeout(proxy + 'url=' + encodeURIComponent(url), directInit, 12000);
           if (legacy.ok || isJsonResponse(legacy)) {
             const result = parseApiResponse(legacy, path);
             if (!options.bypassCache && isGetRequest) {
@@ -1297,12 +1297,12 @@ function activatePlaylistCard(id) {
 
 async function deletePlaylistFromLibrary(item, card) {
   const name = (item && item.name) ? item.name : 'esta playlist';
-  const ok = confirm('Â¿Estas seguro de que quieres eliminar la playlist "' + name + '"?');
+  const ok = confirm('?Estas seguro de que quieres eliminar la playlist "' + name + '"');
   if (!ok) return;
   try {
     const playlistUri = 'spotify:playlist:' + item.id;
     try {
-      await api('/v1/me/library?uris=' + encodeURIComponent(playlistUri), { method: 'DELETE' });
+      await api('/v1/me/libraryuris=' + encodeURIComponent(playlistUri), { method: 'DELETE' });
     } catch (error) {
       const msg = String((error && error.message) || '');
       if (/403|404|405|not found|method/i.test(msg)) {
@@ -1325,7 +1325,7 @@ async function deletePlaylistFromLibrary(item, card) {
     console.error('No se pudo eliminar la playlist:', error);
     const msg = (error && error.message) ? error.message : 'Error desconocido';
     if (/403|forbidden|scope|permiso/i.test(msg)) {
-      alert('No se pudo eliminar la playlist por permisos de Spotify. Cierra sesiÃ³n y vuelve a entrar para actualizar permisos, y luego intenta de nuevo.');
+      alert('No se pudo eliminar la playlist por permisos de Spotify. Cierra sesión y vuelve a entrar para actualizar permisos, y luego intenta de nuevo.');
     } else {
       alert('No se pudo eliminar la playlist. ' + msg);
     }
@@ -1348,7 +1348,7 @@ async function renamePlaylistFromLibrary(item, card, nameEl, fallbackEl) {
     cacheSet(RECENT_PLAYLISTS_KEY, cacheGet(RECENT_PLAYLISTS_KEY, []).map(p => p.id === item.id ? { ...p, name: newName } : p));
     card.title = newName;
     if (nameEl) nameEl.textContent = newName;
-    if (fallbackEl) fallbackEl.textContent = newName.trim().charAt(0).toUpperCase() || '?';
+    if (fallbackEl) fallbackEl.textContent = newName.trim().charAt(0).toUpperCase() || '';
     if (currentPlaylist && currentPlaylist.id === item.id) {
       currentPlaylist.name = newName;
       const playlistTitle = document.getElementById('playlist-title');
@@ -1379,7 +1379,7 @@ function createLibraryPlaylistCard(item) {
   cover.className = 'playlist-cover';
   const fallback = document.createElement('span');
   fallback.className = 'playlist-cover-letter';
-  fallback.textContent = (item.name || '?').trim().charAt(0).toUpperCase() || '?';
+  fallback.textContent = (item.name || '').trim().charAt(0).toUpperCase() || '';
   cover.appendChild(fallback);
   const image = pickImage(item.images, 160);
   if (image) {
@@ -1505,7 +1505,7 @@ async function loadAllPlaylists() {
   while (true) {
     let data;
     try {
-      data = await api('/v1/me/playlists?limit=50&offset=' + offset);
+      data = await api('/v1/me/playlistslimit=50&offset=' + offset);
     } catch (error) {
       if (all.length) {
         error.rows = all;
@@ -1530,7 +1530,7 @@ async function loadAllPlaylistItems(playlistId, container) {
   while (true) {
     let data;
     try {
-      data = await api('/v1/playlists/' + encodeURIComponent(playlistId) + '/items?limit=' + limit + '&offset=' + offset + '&fields=' + encodeURIComponent(fields));
+      data = await api('/v1/playlists/' + encodeURIComponent(playlistId) + '/itemslimit=' + limit + '&offset=' + offset + '&fields=' + encodeURIComponent(fields));
     } catch (error) {
       if (limit > 10) {
         limit = 10;
@@ -1545,7 +1545,7 @@ async function loadAllPlaylistItems(playlistId, container) {
     const rows = data.items || [];
     total = data.total || total || all.length;
     all.push(...rows);
-    container.textContent = 'Cargando cancionesâ€¦ ' + all.length + '/' + total;
+    container.textContent = 'Cargando canciones... ' + all.length + '/' + total;
     if (!data.next || rows.length < limit) break;
     offset += rows.length;
   }
@@ -1594,7 +1594,7 @@ async function loadTracks(playlist) {
   if (cached.length) {
     renderPlaylistTracks(cached, container, playlist, 'Mostrando copia guardada mientras se actualiza.');
   } else {
-    container.textContent = 'Cargando cancionesâ€¦';
+    container.textContent = 'Cargando canciones...';
   }
 
   try {
@@ -1610,7 +1610,7 @@ async function loadTracks(playlist) {
         merged,
         container,
         playlist,
-        'Carga incompleta: ' + merged.length + ' de ' + (error.total || '?') + ' canciones. Se puede reintentar.'
+        'Carga incompleta: ' + merged.length + ' de ' + (error.total || '') + ' canciones. Se puede reintentar.'
       );
       return;
     }
@@ -1656,7 +1656,7 @@ async function loadAllAlbumItems(album, container) {
     let lastError = null;
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
-        data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=50&offset=' + offset, { attempts: 2, bypassCache: true });
+        data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/trackslimit=50&offset=' + offset, { attempts: 2, bypassCache: true });
         lastError = null;
         break;
       } catch (error) {
@@ -1664,18 +1664,18 @@ async function loadAllAlbumItems(album, container) {
         const message = String(error && error.message || '');
         if (/429|too many requests|rate limit/i.test(message)) {
           const waitMs = Math.min(1500 * Math.pow(2, attempt), 10000);
-          container.textContent = 'Spotify estÃ¡ limitando solicitudesâ€¦ reintentando (' + (attempt + 1) + '/5). ' + all.length + '/' + (total || '?');
+          container.textContent = 'Spotify está limitando solicitudes... reintentando (' + (attempt + 1) + '/5). ' + all.length + '/' + (total || '');
           await sleep(waitMs);
           continue;
         }
         throw error;
       }
     }
-    if (!data) throw lastError || new Error('No se pudo cargar el Ã¡lbum.');
+    if (!data) throw lastError || new Error('No se pudo cargar el álbum.');
     const rows = data.items || [];
     total = data.total || total || all.length;
     all.push(...rows);
-    container.textContent = 'Cargando Ã¡lbumâ€¦ ' + all.length + '/' + total;
+    container.textContent = 'Cargando álbum... ' + all.length + '/' + total;
     if (!data.next || rows.length < 50) break;
     offset += rows.length;
     await sleep(350);
@@ -1689,14 +1689,14 @@ async function loadAlbum(album) {
   homeViewToken += 1;
   setHomeActive(false);
   currentContext = album.uri;
-  document.getElementById('playlist-title').textContent = album.name + ' Â· Ãlbum';
+  document.getElementById('playlist-title').textContent = album.name + ' · Álbum';
   const container = document.getElementById('tracks');
   const cacheKey = 'spotify_album_' + album.id;
   const cached = cacheGet(cacheKey, []);
   if (cached.length) {
     renderAlbumTracks(cached, container, album, 'Mostrando copia guardada mientras se actualiza.');
   } else {
-    container.textContent = 'Cargando Ã¡lbumâ€¦';
+    container.textContent = 'Cargando álbum...';
   }
   let rows = [];
   try {
@@ -1706,11 +1706,11 @@ async function loadAlbum(album) {
   } catch (error) {
     const fallback = rows.length ? rows : cached;
     if (fallback.length) {
-      renderAlbumTracks(fallback, container, album, 'No se pudo actualizar el Ã¡lbum (' + error.message + '). Mostrando copia guardada.');
+      renderAlbumTracks(fallback, container, album, 'No se pudo actualizar el álbum (' + error.message + '). Mostrando copia guardada.');
       return;
     }
     container.innerHTML = '';
-    showRetryNotice(container, 'No se pudo cargar el Ã¡lbum: ' + error.message, () => loadAlbum(album));
+    showRetryNotice(container, 'No se pudo cargar el álbum: ' + error.message, () => loadAlbum(album));
   }
 }
 
@@ -1720,10 +1720,10 @@ function renderAlbumTracks(rows, container, album, retryMessage = '') {
     showRetryNotice(container, retryMessage, () => loadAlbum(album));
   }
   if (!rows.length) {
-    container.textContent = 'Este Ã¡lbum no tiene canciones disponibles.';
+    container.textContent = 'Este álbum no tiene canciones disponibles.';
     return;
   }
-  container.appendChild(createSection('Canciones del Ã¡lbum'));
+  container.appendChild(createSection('Canciones del álbum'));
   const albumUris = rows.map(track => track.uri).filter(Boolean);
   rows.forEach((track, index) => {
     const enriched = {
@@ -1765,14 +1765,14 @@ function pickImage(images, minimum = 300) {
 }
 
 function isLiveAlbum(album) {
-  return /\b(live|en vivo|ao vivo|unplugged|acustico|acÃºstico|en directo|concert)\b/i.test(album && album.name || '');
+  return /\b(live|en vivo|ao vivo|unplugged|acustico|acústico|en directo|concert)\b/i.test(album && album.name || '');
 }
 
 function albumTypeLabel(album) {
   const type = album && album.album_type;
   if (type === 'single') return 'Sencillo';
   if (type === 'compilation') return 'Recopilatorio';
-  return 'Ãlbum';
+  return 'Álbum';
 }
 
 function albumYear(album) {
@@ -1809,7 +1809,7 @@ function createArtistHero(artist, topTracks) {
   const metaParts = [];
   if (followers) metaParts.push(formatArtistCount(followers) + ' oyentes');
   if (artist.popularity) metaParts.push('Popularidad ' + artist.popularity + '/100');
-  meta.textContent = metaParts.join(' Â· ');
+  meta.textContent = metaParts.join(' ? ');
   info.append(kicker, name, meta);
 
   if (artist.genres && artist.genres.length) {
@@ -1884,7 +1884,7 @@ function createArtistTrackCard(track, topUris, index) {
   const play = document.createElement('button');
   play.type = 'button';
   play.className = 'artist-track-play';
-  play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canciÃ³n'));
+  play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canción'));
   const art = document.createElement('img');
   const image = pickImage((track.album && track.album.images) || [], 160) || NO_IMAGE_PLACEHOLDER;
   art.alt = '';
@@ -1895,19 +1895,19 @@ function createArtistTrackCard(track, topUris, index) {
   const info = document.createElement('div');
   info.className = 'artist-track-info';
   const name = document.createElement('strong');
-  name.textContent = track.name || 'Sin tÃ­tulo';
+  name.textContent = track.name || 'Sin tútulo';
   const detail = document.createElement('span');
   detail.textContent = [
     (track.artists || []).map(artist => artist.name).join(', '),
     (track.album && track.album.name) || ''
-  ].filter(Boolean).join(' Â· ');
+  ].filter(Boolean).join(' ? ');
   info.append(name, detail);
 
   const side = document.createElement('div');
   side.className = 'artist-track-side';
   const membership = document.createElement('span');
   membership.className = 'track-membership';
-  membership.textContent = '?';
+  membership.textContent = '';
   membership.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
   const duration = document.createElement('span');
   duration.className = 'artist-track-duration';
@@ -1919,8 +1919,8 @@ function createArtistTrackCard(track, topUris, index) {
     addButton.type = 'button';
     addButton.className = 'track-add-btn';
     addButton.textContent = '+';
-    addButton.title = 'AÃ±adir a una playlist';
-    addButton.setAttribute('aria-label', 'AÃ±adir a una playlist');
+    addButton.title = 'Añadir a una playlist';
+    addButton.setAttribute('aria-label', 'Añadir a una playlist');
     addButton.addEventListener('click', event => {
       event.stopPropagation();
       openAddModal(track);
@@ -1942,7 +1942,7 @@ function createArtistTrackCard(track, topUris, index) {
   }
   side.append(membership, duration, actions);
   card.append(play, info, side);
-  makeSurfacePlayable(card, () => playUris(topUris, false, index), 'Reproducir ' + (track.name || 'canciÃ³n'));
+  makeSurfacePlayable(card, () => playUris(topUris, false, index), 'Reproducir ' + (track.name || 'canción'));
   return card;
 }
 
@@ -1950,17 +1950,17 @@ function createAlbumCard(album) {
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'artist-album-card';
-  card.title = 'Abrir ' + (album.name || 'Ã¡lbum');
+  card.title = 'Abrir ' + (album.name || 'Álbum');
   const art = document.createElement('img');
   const image = pickImage(album.images, 300);
   art.alt = '';
   if (image) art.src = image; else art.hidden = true;
   const name = document.createElement('strong');
-  name.textContent = album.name || 'Ãlbum';
+  name.textContent = album.name || 'Álbum';
   const meta = document.createElement('span');
   const parts = [albumYear(album), albumTypeLabel(album)];
   if (album.total_tracks) parts.push(album.total_tracks + ' canciones');
-  meta.textContent = parts.filter(Boolean).join(' Â· ');
+  meta.textContent = parts.filter(Boolean).join(' ? ');
   card.append(art, name, meta);
   card.addEventListener('click', () => loadAlbum(album));
   return card;
@@ -1975,7 +1975,7 @@ function createAlbumGrid(albums, limit) {
 
 function homeGreeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Buenos dÃ­as';
+  if (hour < 12) return 'Buenos días';
   if (hour < 20) return 'Buenas tardes';
   return 'Buenas noches';
 }
@@ -1987,7 +1987,7 @@ function createHomeHero() {
   copy.className = 'home-hero-copy';
   const eyebrow = document.createElement('span');
   eyebrow.className = 'home-eyebrow';
-  eyebrow.textContent = 'Tu mÃºsica';
+  eyebrow.textContent = 'Tu música';
   const title = document.createElement('h2');
   title.textContent = homeGreeting() + ((currentUser && currentUser.display_name) ? ', ' + currentUser.display_name.split(' ')[0] : '');
   const note = document.createElement('p');
@@ -1999,7 +1999,7 @@ function createHomeHero() {
   const search = document.createElement('button');
   search.type = 'button';
   search.className = 'primary';
-  search.textContent = 'Buscar mÃºsica';
+  search.textContent = 'Buscar música';
   search.addEventListener('click', () => {
     const input = document.getElementById('search-input');
     input.focus();
@@ -2043,7 +2043,7 @@ function createHomeMediaCard(options) {
   artWrap.className = 'home-media-art';
   const fallback = document.createElement('span');
   fallback.className = 'home-media-fallback';
-  fallback.textContent = (options.name || '?').trim().charAt(0).toUpperCase() || '?';
+  fallback.textContent = (options.name || '').trim().charAt(0).toUpperCase() || '';
   artWrap.appendChild(fallback);
   const image = pickImage(options.images || [], 300);
   if (image) {
@@ -2079,7 +2079,7 @@ function createHomeTrackCard(track, uris, index) {
   const play = document.createElement('button');
   play.type = 'button';
   play.className = 'home-track-art';
-  play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canciÃ³n'));
+  play.setAttribute('aria-label', 'Reproducir ' + (track.name || 'canción'));
   const image = pickImage((track.album && track.album.images) || [], 160) || NO_IMAGE_PLACEHOLDER;
   const art = document.createElement('img');
   art.alt = '';
@@ -2087,14 +2087,14 @@ function createHomeTrackCard(track, uris, index) {
   play.appendChild(art);
   const mark = document.createElement('span');
   mark.className = 'home-track-mark';
-  mark.textContent = 'â–¶';
+  mark.textContent = '▶';
   play.appendChild(mark);
   play.addEventListener('click', () => playUris(uris, false, index));
 
   const info = document.createElement('div');
   info.className = 'home-track-info';
   const name = document.createElement('strong');
-  name.textContent = track.name || 'Sin tÃ­tulo';
+  name.textContent = track.name || 'Sin tútulo';
   const detail = document.createElement('span');
   detail.textContent = (track.artists || []).map(artist => artist.name).filter(Boolean).join(', ') || 'Artista';
   info.append(name, detail);
@@ -2103,7 +2103,7 @@ function createHomeTrackCard(track, uris, index) {
   side.className = 'home-track-side';
   const membership = document.createElement('span');
   membership.className = 'track-membership';
-  membership.textContent = '?';
+  membership.textContent = '';
   membership.hidden = !currentPlaylistTrackIds.has(card.dataset.trackUri);
   const actions = document.createElement('div');
   actions.className = 'track-actions';
@@ -2112,8 +2112,8 @@ function createHomeTrackCard(track, uris, index) {
     addButton.type = 'button';
     addButton.className = 'track-add-btn';
     addButton.textContent = '+';
-    addButton.title = 'AÃ±adir a una playlist';
-    addButton.setAttribute('aria-label', 'AÃ±adir a una playlist');
+    addButton.title = 'Añadir a una playlist';
+    addButton.setAttribute('aria-label', 'Añadir a una playlist');
     addButton.addEventListener('click', event => {
       event.stopPropagation();
       openAddModal(track);
@@ -2135,7 +2135,7 @@ function createHomeTrackCard(track, uris, index) {
   }
   side.append(membership, actions);
   card.append(play, info, side);
-  makeSurfacePlayable(card, () => playUris(uris, false, index), 'Reproducir ' + (track.name || 'canciÃ³n'));
+  makeSurfacePlayable(card, () => playUris(uris, false, index), 'Reproducir ' + (track.name || 'canción'));
   return card;
 }
 
@@ -2208,7 +2208,7 @@ async function searchArtistTracks(artist, market, limit) {
   for (const query of queries) {
     try {
       const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-      const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track&limit=10&offset=0' + suffix);
+      const data = await api('/v1/searchq=' + encodeURIComponent(query) + '&type=track&limit=10&offset=0' + suffix);
       const items = data && data.tracks && Array.isArray(data.tracks.items) ? data.tracks.items : [];
       const tracks = rankArtistTracks(items, artist, name, limit);
       if (tracks.length) return tracks;
@@ -2225,7 +2225,7 @@ async function enrichEmbedTracks(tracks, market) {
   if (!ids.length) return tracks;
   try {
     const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-    const data = await api('/v1/tracks?ids=' + ids.map(encodeURIComponent).join(',') + suffix);
+    const data = await api('/v1/tracksids=' + ids.map(encodeURIComponent).join(',') + suffix);
     const byId = new Map();
     (data && Array.isArray(data.tracks) ? data.tracks : []).forEach(track => {
       if (track && track.id) byId.set(track.id, track);
@@ -2247,13 +2247,13 @@ function loadEmbedArtistTracks(artist, market) {
   let pending = artistEmbedTracksCache.get(key);
   if (!pending) {
     pending = (async () => {
-      const response = await fetchWithTimeout(getProxyUrl() + '/artist-top?id=' + encodeURIComponent(artist.id), {}, 12000);
+      const response = await fetchWithTimeout(getProxyUrl() + '/artist-topid=' + encodeURIComponent(artist.id), {}, 12000);
       if (!response.ok) throw new Error('Embed HTTP ' + response.status);
       const data = await response.json();
       const items = data && Array.isArray(data.tracks) ? data.tracks : [];
       const tracks = items.filter(item => item && /^spotify:track:/.test(item.uri || '')).map(item => ({
         uri: item.uri,
-        name: item.name || 'Sin tÃ­tulo',
+        name: item.name || 'Sin tútulo',
         duration_ms: Number(item.duration_ms) || 0,
         popularity: 0,
         artists: [{ name: item.artist || artist.name || '' }],
@@ -2283,7 +2283,7 @@ async function searchAlbumTracks(artist, album, market) {
   for (const query of queries) {
     try {
       const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-      const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track&limit=10&offset=0' + suffix);
+      const data = await api('/v1/searchq=' + encodeURIComponent(query) + '&type=track&limit=10&offset=0' + suffix);
       const items = data && data.tracks && Array.isArray(data.tracks.items) ? data.tracks.items : [];
       const matching = items.filter(track => {
         const trackTitle = normalizeSearchText(track.album && track.album.name);
@@ -2309,7 +2309,7 @@ async function loadArtistAlbumTracks(artist, market, limit, albums) {
     const results = [];
     for (const album of list.slice(0, 4)) {
       try {
-        const albumTracks = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=10' + suffix);
+        const albumTracks = await api('/v1/albums/' + encodeURIComponent(album.id) + '/trackslimit=10' + suffix);
         results.push({ album, albumTracks });
       } catch (error) {
         results.push(null);
@@ -2344,7 +2344,7 @@ async function searchArtistAlbums(artist, market, limit = 10) {
     for (let offset = 0; offset < limit; offset += 10) {
       try {
         const suffix = market ? '&market=' + encodeURIComponent(market) : '';
-        const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=album&limit=10&offset=' + offset + suffix);
+        const data = await api('/v1/searchq=' + encodeURIComponent(query) + '&type=album&limit=10&offset=' + offset + suffix);
         const items = data && data.albums && Array.isArray(data.albums.items) ? data.albums.items : [];
         items.forEach(album => {
           if (!album || !album.id || seen.has(album.id)) return;
@@ -2371,7 +2371,7 @@ async function fetchArtistAlbumPages(artist, market, groups, max, albums, seen) 
   const suffix = market ? '&market=' + encodeURIComponent(market) : '';
   for (let offset = 0; offset < max; offset += 10) {
     try {
-      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=' + groups + '&limit=10&offset=' + offset + suffix);
+      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albumsinclude_groups=' + groups + '&limit=10&offset=' + offset + suffix);
       const items = data && Array.isArray(data.items) ? data.items : [];
       items.forEach(album => {
         if (!album || !album.id || seen.has(album.id)) return;
@@ -2462,7 +2462,7 @@ function loadArtistTopTracks(artist, market, limit = 10) {
 
 async function playArtistSelection(artist, radio) {
   if (!artist || !artist.id) return;
-  showToast((radio ? 'Preparando radio de ' : 'Preparando mix de ') + (artist.name || 'artista') + 'â€¦');
+  showToast((radio ? 'Preparando radio de ' : 'Preparando mix de ') + (artist.name || 'artista') + '...');
   const market = (currentUser && currentUser.country) || 'US';
   try {
     const tracks = await loadArtistTopTracks(artist, market, 15);
@@ -2474,7 +2474,7 @@ async function playArtistSelection(artist, radio) {
     }
     await playUris(uris, false, 0);
   } catch (error) {
-    showToast('No se pudo preparar la selecciÃ³n: ' + error.message, true);
+    showToast('No se pudo preparar la selección: ' + error.message, true);
   }
 }
 
@@ -2485,7 +2485,7 @@ function createHomeScopeNotice() {
   const title = document.createElement('strong');
   title.textContent = 'Activa tus recomendaciones';
   const note = document.createElement('span');
-  note.textContent = 'Spotify necesita permiso para leer tus artistas top y tu historial reciente. Vuelve a iniciar sesiÃ³n una vez para aceptar el nuevo permiso.';
+  note.textContent = 'Spotify necesita permiso para leer tus artistas top y tu historial reciente. Vuelve a iniciar sesión una vez para aceptar el nuevo permiso.';
   copy.append(title, note);
   const button = document.createElement('button');
   button.type = 'button';
@@ -2522,7 +2522,7 @@ function fillHomeMixes(body, topArtists) {
       onClick: () => playArtistSelection(artist, false)
     }));
   });
-  if (!body.children.length) showHomeMessage(body, 'AÃºn no hay mixes para mostrar.');
+  if (!body.children.length) showHomeMessage(body, 'Aún no hay mixes para mostrar.');
 }
 
 function fillHomeRecent(body, recentItems) {
@@ -2532,7 +2532,7 @@ function fillHomeRecent(body, recentItems) {
   const tracks = mergeHomeTracks(apiTracks, getRecentTracks()).slice(0, 8);
   body.innerHTML = '';
   if (!tracks.length) {
-    showHomeMessage(body, 'TodavÃ­a no hay canciones recientes. Reproduce algo para empezar.');
+    showHomeMessage(body, 'Todavía no hay canciones recientes. Reproduce algo para empezar.');
     return;
   }
   body.appendChild(createHomeTrackGrid(tracks));
@@ -2542,7 +2542,7 @@ function fillHomeRecent(body, recentItems) {
 function fillHomeStations(body, topArtists) {
   body.innerHTML = '';
   topArtists.slice(0, 6).forEach(artist => {
-    const genres = (artist.genres || []).slice(0, 2).join(' Â· ');
+    const genres = (artist.genres || []).slice(0, 2).join(' ? ');
     body.appendChild(createHomeMediaCard({
       name: artist.name || 'Emisora',
       images: artist.images || [],
@@ -2553,7 +2553,7 @@ function fillHomeStations(body, topArtists) {
       onClick: () => playArtistSelection(artist, true)
     }));
   });
-  if (!body.children.length) showHomeMessage(body, 'Inicia sesiÃ³n de nuevo para ver emisoras recomendadas.');
+  if (!body.children.length) showHomeMessage(body, 'Inicia sesión de nuevo para ver emisoras recomendadas.');
 }
 
 function createHomeSubsection(title, note, content) {
@@ -2578,7 +2578,7 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   body.innerHTML = '';
   const loading = document.createElement('p');
   loading.className = 'home-empty';
-  loading.textContent = 'Preparando recomendacionesâ€¦';
+  loading.textContent = 'Preparando recomendaciones...';
   body.appendChild(loading);
 
   const artists = topArtists.slice(0, 3).filter(artist => artist && artist.id);
@@ -2588,13 +2588,13 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   }
   const market = (currentUser && currentUser.country) || 'US';
   // Si estamos mostrando datos guardados (Spotify limitado/sin red), no hacemos
-  // mÃ¡s llamadas: solo mostramos "Artistas para ti" con lo que ya tenemos.
+  // más llamadas: solo mostramos "Artistas para ti" con lo que ya tenemos.
   const [trackResults, albumResults] = offline
     ? [[], []]
     : await Promise.all([
       Promise.all(artists.map(artist => loadArtistTopTracks(artist, market))),
       Promise.all(artists.map(artist => (
-        api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market))
+        api('/v1/artists/' + encodeURIComponent(artist.id) + '/albumsinclude_groups=album,single&limit=10&market=' + encodeURIComponent(market))
           .catch(() => null)
       )))
     ]);
@@ -2639,14 +2639,14 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   if (recommendedTracks.length) {
     body.appendChild(createHomeSubsection(
       'Canciones para ti',
-      'Descubrimientos segÃºn tus artistas top',
+      'Descubrimientos según tus artistas top',
       createHomeTrackGrid(recommendedTracks)
     ));
     rendered = true;
   }
   if (recommendedAlbums.length) {
     body.appendChild(createHomeSubsection(
-      'Ãlbumes para ti',
+      'Álbumes para ti',
       'Novedades de tus artistas',
       createAlbumGrid(recommendedAlbums, 16)
     ));
@@ -2658,7 +2658,7 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
     artistCards.appendChild(createHomeMediaCard({
       name: artist.name || 'Artista',
       images: artist.images || [],
-      subtitle: (artist.genres || []).slice(0, 2).join(' Â· ') || 'Artista',
+      subtitle: (artist.genres || []).slice(0, 2).join(' ? ') || 'Artista',
       badge: 'Artista',
       className: 'home-media-card--artist',
       title: 'Abrir ' + (artist.name || 'artista'),
@@ -2666,7 +2666,7 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
     }));
   });
   if (artistCards.children.length) {
-    body.appendChild(createHomeSubsection('Artistas para ti', 'Los que mÃ¡s escuchas', artistCards));
+    body.appendChild(createHomeSubsection('Artistas para ti', 'Los que más escuchas', artistCards));
     rendered = true;
   }
   if (!rendered) showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
@@ -2714,7 +2714,7 @@ async function loadHome() {
       }));
     });
   } else {
-    showHomeMessage(playlistsSection.body, 'Abre una playlist y aparecerÃ¡ aquÃ­.');
+    showHomeMessage(playlistsSection.body, 'Abre una playlist y aparecer? aquí.');
   }
   home.appendChild(playlistsSection.section);
 
@@ -2725,10 +2725,10 @@ async function loadHome() {
     home.appendChild(createHomeScopeNotice());
   }
 
-  const mixSection = createHomeSection('Tus mixes mÃ¡s escuchados', 'SegÃºn tus artistas top');
-  const recentSection = createHomeSection('Recientes', 'Ãšltimas canciones reproducidas');
+  const mixSection = createHomeSection('Tus mixes más escuchados', 'Según tus artistas top');
+  const recentSection = createHomeSection('Recientes', 'Últimas canciones reproducidas');
   const stationSection = createHomeSection('Emisoras recomendadas', 'Radios basadas en tus gustos');
-  const recoSection = createHomeSection('Recomendado para ti', 'Canciones, Ã¡lbumes y artistas', 'home-reco');
+  const recoSection = createHomeSection('Recomendado para ti', 'Canciones, álbumes y artistas', 'home-reco');
   home.append(mixSection.section, recentSection.section, stationSection.section, recoSection.section);
 
   if (!canPersonalize) {
@@ -2739,15 +2739,15 @@ async function loadHome() {
     return;
   }
 
-  mixSection.body.textContent = 'Cargando mixesâ€¦';
-  recentSection.body.textContent = 'Cargando recientesâ€¦';
-  stationSection.body.textContent = 'Cargando emisorasâ€¦';
-  recoSection.body.textContent = 'Cargando recomendacionesâ€¦';
+  mixSection.body.textContent = 'Cargando mixes...';
+  recentSection.body.textContent = 'Cargando recientes...';
+  stationSection.body.textContent = 'Cargando emisoras...';
+  recoSection.body.textContent = 'Cargando recomendaciones...';
 
   const results = await Promise.allSettled([
-    api('/v1/me/top/artists?limit=12&time_range=medium_term'),
-    api('/v1/me/top/tracks?limit=50&time_range=medium_term'),
-    api('/v1/me/player/recently-played?limit=50')
+    api('/v1/me/top/artistslimit=12&time_range=medium_term'),
+    api('/v1/me/top/trackslimit=50&time_range=medium_term'),
+    api('/v1/me/player/recently-playedlimit=50')
   ]);
   if (token !== homeViewToken || !home.isConnected) return;
 
@@ -2757,14 +2757,14 @@ async function loadHome() {
 
   const parsedCache = cacheGet(HOME_CACHE_KEY, null);
   const previousCache = parsedCache && parsedCache.ts && Date.now() - parsedCache.ts < HOME_CACHE_TTL
-    ? parsedCache
+     parsedCache
     : null;
   const gotFreshData = topArtists.length || topTracks.length || recentItems.length;
   let usingCache = false;
 
   if (gotFreshData) {
-    // Completamos con la cachÃ© previa lo que haya fallado y solo entonces
-    // guardamos, para no borrar una buena cachÃ© con arreglos vacÃ­os.
+    // Completamos con la caché previa lo que haya fallado y solo entonces
+    // guardamos, para no borrar una buena caché con arreglos vacíos.
     if (previousCache) {
       if (!topArtists.length) topArtists = previousCache.topArtists || [];
       if (!topTracks.length) topTracks = previousCache.topTracks || [];
@@ -2789,7 +2789,7 @@ async function loadHome() {
   } else if (failed.length === results.length && !usingCache) {
     const notice = document.createElement('div');
     notice.className = 'offline-notice';
-    notice.textContent = 'No se pudieron cargar las recomendaciones. Revisa tu conexiÃ³n y pulsa el botÃ³n de Inicio otra vez.';
+    notice.textContent = 'No se pudieron cargar las recomendaciones. Revisa tu conexión y pulsa el botún de Inicio otra vez.';
     home.insertBefore(notice, mixSection.section);
   }
 
@@ -2825,17 +2825,17 @@ function createConcertLinks(artist) {
     {
       title: 'Bandsintown',
       note: 'Fechas y entradas',
-      url: 'https://www.bandsintown.com/search?q=' + encodeURIComponent(name)
+      url: 'https://www.bandsintown.com/searchq=' + encodeURIComponent(name)
     },
     {
       title: 'Songkick',
       note: 'Conciertos cerca de ti',
-      url: 'https://www.songkick.com/search?query=' + encodeURIComponent(name)
+      url: 'https://www.songkick.com/searchquery=' + encodeURIComponent(name)
     },
     {
       title: 'YouTube en vivo',
       note: 'Presentaciones y conciertos',
-      url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(name + ' concierto en vivo')
+      url: 'https://www.youtube.com/resultssearch_query=' + encodeURIComponent(name + ' concierto en vivo')
     }
   ];
   links.forEach(item => {
@@ -2850,7 +2850,7 @@ function createConcertLinks(artist) {
     note.textContent = item.note;
     const arrow = document.createElement('span');
     arrow.className = 'concert-arrow';
-    arrow.textContent = 'â†—';
+    arrow.textContent = '↗';
     link.append(title, note, arrow);
     grid.appendChild(link);
   });
@@ -2865,14 +2865,14 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   target.appendChild(initialHero);
   const loading = document.createElement('p');
   loading.className = 'artist-loading';
-  loading.textContent = 'Buscando canciones populares, Ã¡lbumes y conciertosâ€¦';
+  loading.textContent = 'Buscando canciones populares, álbumes y conciertos...';
   target.appendChild(loading);
 
   const market = (currentUser && currentUser.country) || 'US';
   const desiredTracks = compact ? 10 : 15;
   const desiredAlbums = 5;
-  // Si el objeto artista ya trae imÃ¡genes (viene de una bÃºsqueda) no hace falta
-  // pedir /v1/artists/{id}: ahorramos una peticiÃ³n y reducimos el riesgo de 429.
+  // Si el objeto artista ya trae imágenes (viene de una búsqueda) no hace falta
+  // pedir /v1/artists/{id}: ahorramos una petición y reducimos el riesgo de 429.
   const artistPromise = artist.images && artist.images.length
     ? Promise.resolve(artist)
     : api('/v1/artists/' + encodeURIComponent(artist.id));
@@ -2884,11 +2884,9 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   if (!target.isConnected || token !== artistViewToken) return;
 
   const fullArtist = results[0].status === 'fulfilled' && results[0].value ? results[0].value : artist;
-  const topTracks = results[1].status === 'fulfilled' && Array.isArray(results[1].value)
-    ? results[1].value
+  const topTracks = results[1].status === 'fulfilled' && Array.isArray(results[1].value) ? results[1].value
     : [];
-  const albumItems = results[2].status === 'fulfilled' && Array.isArray(results[2].value)
-    ? results[2].value
+  const albumItems = results[2].status === 'fulfilled' && Array.isArray(results[2].value) ? results[2].value
     : [];
 
   const albumMap = new Map();
@@ -2912,13 +2910,13 @@ async function loadArtistRecommendations(artist, target, options = {}) {
     topTracks.slice(0, desiredTracks).forEach((track, index) => {
       grid.appendChild(createArtistTrackCard(track, uris, index));
     });
-    target.appendChild(createArtistBlock('Populares', 'Las mÃ¡s escuchadas por todos los oyentes', grid));
+    target.appendChild(createArtistBlock('Populares', 'Las más escuchadas por todos los oyentes', grid));
   }
 
   if (recommendedAlbums.length) {
     target.appendChild(createArtistBlock(
-      'Ãlbumes recomendados',
-      Math.min(recommendedAlbums.length, desiredAlbums) + ' Ã¡lbumes',
+      'Álbumes recomendados',
+      Math.min(recommendedAlbums.length, desiredAlbums) + ' álbumes',
       createAlbumGrid(recommendedAlbums, desiredAlbums)
     ));
   }
@@ -2929,7 +2927,7 @@ async function loadArtistRecommendations(artist, target, options = {}) {
     if (liveAlbums.length) {
       const liveTitle = document.createElement('h4');
       liveTitle.className = 'artist-live-title';
-      liveTitle.textContent = 'Ãlbumes en vivo';
+      liveTitle.textContent = 'Álbumes en vivo';
       content.append(liveTitle, createAlbumGrid(liveAlbums, 5));
     }
     const concertTitle = document.createElement('h4');
@@ -3008,8 +3006,8 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
 
   const membership = document.createElement('span');
   membership.className = 'track-membership';
-  membership.textContent = '?';
-  membership.title = 'Ya estÃ¡ en la playlist seleccionada';
+  membership.textContent = '';
+  membership.title = 'Ya está en la playlist seleccionada';
   membership.hidden = !currentPlaylistTrackIds.has(row.dataset.trackUri);
 
   const duration = document.createElement('span');
@@ -3023,8 +3021,8 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
     addButton.type = 'button';
     addButton.className = 'track-add-btn';
     addButton.textContent = '+';
-    addButton.title = 'AÃ±adir a una playlist';
-    addButton.setAttribute('aria-label', 'AÃ±adir a una playlist');
+    addButton.title = 'Añadir a una playlist';
+    addButton.setAttribute('aria-label', 'Añadir a una playlist');
     addButton.addEventListener('click', event => {
       event.stopPropagation();
       openAddModal(track);
@@ -3187,7 +3185,7 @@ function showPlaylistSuggestions(rawQuery) {
 async function fetchGlobalSuggestions(query) {
   const token = ++searchSuggestToken;
   try {
-    const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track,artist,album&limit=5');
+    const data = await api('/v1/searchq=' + encodeURIComponent(query) + '&type=track,artist,album&limit=5');
     if (token !== searchSuggestToken || isPlaylistViewActive()) return;
     const items = [];
     (data.tracks && data.tracks.items || []).forEach(track => {
@@ -3204,7 +3202,7 @@ async function fetchGlobalSuggestions(query) {
       items.push({
         kind: 'album',
         name: album.name,
-        sub: 'Ãlbum Â· ' + (album.artists || []).map(artist => artist.name).join(', ')
+        sub: 'Álbum · ' + (album.artists || []).map(artist => artist.name).join(', ')
       });
     });
     if (!items.length) {
@@ -3258,9 +3256,9 @@ async function searchTracks() {
   currentContext = null;
   document.getElementById('playlist-title').textContent = 'Resultados para "' + query + '"';
   const container = document.getElementById('tracks');
-  container.innerHTML = 'Buscandoâ€¦';
+  container.innerHTML = 'Buscando...';
   try {
-    const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track,album,artist&limit=10');
+    const data = await api('/v1/searchq=' + encodeURIComponent(query) + '&type=track,album,artist&limit=10');
     const tracks = data.tracks.items;
     const albums = data.albums.items;
     const artists = data.artists.items;
@@ -3284,14 +3282,14 @@ async function searchTracks() {
       });
     }
     if (albums.length) {
-      container.appendChild(createSection('Ãlbumes'));
+      container.appendChild(createSection('Álbumes'));
       albums.forEach((album, index) => {
         container.appendChild(createTrackRow({
           name: album.name,
           artists: album.artists,
           album: { images: album.images },
           uri: album.uri
-        }, index + 1, () => loadAlbum(album), 'Ver canciones del Ã¡lbum'));
+        }, index + 1, () => loadAlbum(album), 'Ver canciones del álbum'));
       });
     }
     if (artists.length) {
@@ -3352,7 +3350,7 @@ async function searchTracks() {
 }
 
 // Chrome necesita que el audio se active dentro de un gesto del usuario; si no,
-// la primera canciÃ³n puede tardar (o quedar en silencio) por la polÃ­tica de
+// la primera canción puede tardar (o quedar en silencio) por la política de
 // autoplay. Lo llamamos al empezar a reproducir.
 function activatePlayerAudio() {
   try {
@@ -3372,9 +3370,9 @@ function setPlayerVolume(value) {
   }
 }
 
-// El aleatorio lo maneja Spotify (su propio shuffle). AsÃ­ siempre funciona,
-// incluso en listas enormes, y cambiar de aleatorio no corta la canciÃ³n actual.
-// Como puede tardar un instante en aplicarse, el botÃ³n muestra un indicador
+// El aleatorio lo maneja Spotify (su propio shuffle). Así siempre funciona,
+// incluso en listas enormes, y cambiar de aleatorio no corta la canción actual.
+// Como puede tardar un instante en aplicarse, el botún muestra un indicador
 // girando hasta confirmar el estado real con Spotify.
 let shuffleBusy = false; // hay un cambio de aleatorio pendiente de confirmar
 
@@ -3382,17 +3380,17 @@ let shuffleBusy = false; // hay un cambio de aleatorio pendiente de confirmar
 // olvida": se usa al empezar a reproducir para respetar la preferencia actual.
 function applyServerShuffle() {
   if (!deviceId) return Promise.resolve();
-  const url = '/v1/me/player/shuffle?state=' + shuffleState + '&device_id=' + encodeURIComponent(deviceId);
+  const url = '/v1/me/player/shufflestate=' + shuffleState + '&device_id=' + encodeURIComponent(deviceId);
   return api(url, { method: 'PUT', attempts: 2 }).catch(() => {});
 }
 
-// Activa/desactiva el aleatorio y comprueba que Spotify lo aplicÃ³. Si el
+// Activa/desactiva el aleatorio y comprueba que Spotify lo aplic?. Si el
 // estado tarda en aparecer o hay otro dispositivo activo, reintenta; si el
 // cambio fue aceptado pero no se puede confirmar, lo damos por aplicado para
-// que el botÃ³n nunca se quede atascado.
+// que el botún nunca se quede atascado.
 async function confirmShuffle(target) {
   if (!deviceId) return false;
-  const url = '/v1/me/player/shuffle?state=' + target + '&device_id=' + encodeURIComponent(deviceId);
+  const url = '/v1/me/player/shufflestate=' + target + '&device_id=' + encodeURIComponent(deviceId);
   const activateDevice = () => api('/v1/me/player', {
     method: 'PUT',
     body: JSON.stringify({ device_ids: [deviceId], play: false }),
@@ -3413,9 +3411,9 @@ async function confirmShuffle(target) {
     } catch (error) {}
     const current = data && typeof data.shuffle_state === 'boolean' ? data.shuffle_state : null;
     if (current === target) return true;
-    // Sin estado que leer (no hay reproducciÃ³n) aceptamos si el PUT fue bien.
+    // Sin estado que leer (no hay reproducción) aceptamos si el PUT fue bien.
     if (current === null && lastPutOk) return true;
-    // Si el dispositivo activo es otro, el estado leÃ­do no es el nuestro:
+    // Si el dispositivo activo es otro, el estado leído no es el nuestro:
     // nos volvemos a poner como dispositivo activo y reintentamos.
     if (data && data.device && data.device.id && data.device.id !== deviceId) {
       await activateDevice();
@@ -3440,18 +3438,18 @@ async function syncShuffleFromServer() {
   } catch (error) {}
 }
 
-// Reproduce un contexto (lista/Ã¡lbum) directamente, sin enviar la lista entera.
+// Reproduce un contexto (lista/Álbum) directamente, sin enviar la lista entera.
 // Se usa cuando la lista es demasiado grande para mandarla como URIs.
 async function playContextFallback(contextUri, trackUri, quiet = false) {
   if (!deviceId) {
-    if (!quiet) setDeviceInfo('El reproductor aÃºn no estÃ¡ listo.');
+    if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
   activatePlayerAudio();
   const body = { context_uri: contextUri };
   if (trackUri) body.offset = { uri: trackUri };
   try {
-    await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+    await api('/v1/me/player/playdevice_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
       body: JSON.stringify(body)
     });
@@ -3459,16 +3457,16 @@ async function playContextFallback(contextUri, trackUri, quiet = false) {
     return true;
   } catch (error) {
     if (!quiet) {
-      setDeviceInfo('No se pudo iniciar aquÃ­. Abre Spotify en el mÃ³vil, elige "Spotify Web" y vuelve a intentar.');
+      setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
     }
     return false;
   }
 }
 
-// EnvÃ­a al reproductor una lista de URIs en el orden indicado.
+// Envía al reproductor una lista de URIs en el orden indicado.
 async function sendQueuePlaylist(orderUris, offset, positionMs, quiet = false, opts = {}) {
   if (!deviceId) {
-    if (!quiet) setDeviceInfo('El reproductor aÃºn no estÃ¡ listo.');
+    if (!quiet) setDeviceInfo('El reproductor aún no está listo.');
     return false;
   }
   if (opts.activate !== false) activatePlayerAudio();
@@ -3476,7 +3474,7 @@ async function sendQueuePlaylist(orderUris, offset, positionMs, quiet = false, o
   if (offset > 0) body.offset = { position: offset };
   if (positionMs > 0) body.position_ms = positionMs;
   try {
-    await api('/v1/me/player/play?device_id=' + encodeURIComponent(deviceId), {
+    await api('/v1/me/player/playdevice_id=' + encodeURIComponent(deviceId), {
       method: 'PUT',
       body: JSON.stringify(body),
       attempts: opts.attempts || 3
@@ -3484,15 +3482,15 @@ async function sendQueuePlaylist(orderUris, offset, positionMs, quiet = false, o
     return true;
   } catch (error) {
     if (!quiet) {
-      setDeviceInfo('No se pudo iniciar aquÃ­. Abre Spotify en el mÃ³vil, elige "Spotify Web" y vuelve a intentar.');
+      setDeviceInfo('No se pudo iniciar aquí. Abre Spotify en el móvil, elige "Spotify Web" y vuelve a intentar.');
     }
     return false;
   }
 }
 
-// Empieza a reproducir una lista. Si tenemos el contexto real (lista/Ã¡lbum)
+// Empieza a reproducir una lista. Si tenemos el contexto real (lista/Álbum)
 // lo reproducimos por contexto: Spotify maneja la cola, su shuffle funciona
-// siempre y no hay lÃ­mite de tamaÃ±o. Para listas sueltas (bÃºsqueda, top) o si
+// siempre y no hay límite de tamaño. Para listas sueltas (búsqueda, top) o si
 // el contexto falla, enviamos las URIs.
 async function playUris(uris, quiet = false, startIndex = 0, contextUri = null) {
   const list = (Array.isArray(uris) ? uris : []).filter(Boolean);
@@ -3515,7 +3513,7 @@ async function playUris(uris, quiet = false, startIndex = 0, contextUri = null) 
   return false;
 }
 
-// Activa o quita el aleatorio. Mientras Spotify confirma el cambio, el botÃ³n
+// Activa o quita el aleatorio. Mientras Spotify confirma el cambio, el botún
 // muestra un indicador girando; cuando termina queda encendido o apagado fijo.
 async function toggleShuffle() {
   if (shuffleBusy) return;
@@ -3533,7 +3531,7 @@ async function toggleShuffle() {
   shuffleBusy = false;
   updatePlaybackButtons();
   renderMiniPlayer();
-  if (!ok) setDeviceInfo('No se pudo cambiar el aleatorio. IntÃ©ntalo otra vez en un momento.');
+  if (!ok) setDeviceInfo('No se pudo cambiar el aleatorio. Intúntalo otra vez en un momento.');
 }
 
 function goNext() {
@@ -3548,9 +3546,9 @@ async function cycleRepeat() {
   renderMiniPlayer();
   try {
     const target = deviceId ? '&device_id=' + encodeURIComponent(deviceId) : '';
-    await api('/v1/me/player/repeat?state=' + next + target, { method: 'PUT' });
+    await api('/v1/me/player/repeatstate=' + next + target, { method: 'PUT' });
   } catch (error) {
-    setDeviceInfo('Repetir: canciÃ³n activado.');
+    setDeviceInfo('Repetir: canción activado.');
   }
 }
 
@@ -3573,7 +3571,7 @@ async function handleTrackRepeat(state) {
     }, 40);
   } catch (error) {
     setPlayerVolume(currentVolume);
-    setDeviceInfo(error.message || 'No se pudo repetir la canciÃ³n.');
+    setDeviceInfo(error.message || 'No se pudo repetir la canción.');
   }
   setTimeout(() => { repeatRestarting = false; }, 600);
 }
@@ -3583,12 +3581,12 @@ function updatePlaybackButtons() {
   shuffleButton.textContent = '\u21C4';
   shuffleButton.classList.toggle('pending', shuffleBusy);
   shuffleButton.classList.toggle('active', shuffleState && !shuffleBusy);
-  shuffleButton.setAttribute('aria-label', 'Aleatorio: ' + (shuffleBusy ? 'aplicando' : (shuffleState ? 'sÃ­' : 'no')));
+  shuffleButton.setAttribute('aria-label', 'Aleatorio: ' + (shuffleBusy ? 'aplicando' : (shuffleState ? 'sí' : 'no')));
 
   const repeatButton = document.getElementById('repeat-btn');
   repeatButton.textContent = repeatState === 'track' ? '\u21BB\u00B9' : '\u21BB';
   repeatButton.classList.toggle('active', repeatState === 'track');
-  repeatButton.setAttribute('aria-label', 'Repetir: ' + (repeatState === 'track' ? 'canciÃ³n' : 'no'));
+  repeatButton.setAttribute('aria-label', 'Repetir: ' + (repeatState === 'track' ? 'canción' : 'no'));
 
   document.getElementById('play-btn').textContent = currentPaused ? '\u25B6' : '\u275A\u275A';
 }
@@ -3599,16 +3597,16 @@ function setDeviceInfo(message) {
 
 function runPlayerAction(action) {
   if (!player || !deviceId || !playerHasState) {
-    setDeviceInfo('El reproductor aÃºn no tiene una canciÃ³n cargada. Elige una canciÃ³n para empezar.');
+    setDeviceInfo('El reproductor aún no tiene una canción cargada. Elige una canción para empezar.');
     return;
   }
   try {
     const result = action();
     if (result && typeof result.catch === 'function') {
-      result.catch(error => setDeviceInfo(error.message || 'No se pudo controlar la reproducciÃ³n.'));
+      result.catch(error => setDeviceInfo(error.message || 'No se pudo controlar la reproducción.'));
     }
   } catch (error) {
-    setDeviceInfo(error.message || 'No se pudo controlar la reproducciÃ³n.');
+    setDeviceInfo(error.message || 'No se pudo controlar la reproducción.');
   }
 }
 
@@ -3670,7 +3668,7 @@ function updatePlayerArt(track) {
     art.removeAttribute('src');
     art.hidden = true;
   }
-  document.getElementById('track-title').textContent = track.name || 'Sin tÃ­tulo';
+  document.getElementById('track-title').textContent = track.name || 'Sin tútulo';
   document.getElementById('track-artist').textContent =
     (track.artists || []).map(artist => artist.name).join(', ') ||
     (track.album && track.album.name) ||
@@ -3791,12 +3789,12 @@ async function pipCheckSaved(track) {
   try {
     let values;
     try {
-      const result = await api('/v1/me/library/contains?uris=' + encodeURIComponent(pipTrackUri(track)), { bypassCache: true });
+      const result = await api('/v1/me/library/containsuris=' + encodeURIComponent(pipTrackUri(track)), { bypassCache: true });
       values = Array.isArray(result) ? result : [];
     } catch (error) {
       const msg = String((error && error.message) || '');
       if (!/403|404|405|not found/i.test(msg)) throw error;
-      const result = await api('/v1/me/tracks/contains?ids=' + encodeURIComponent(id), { bypassCache: true });
+      const result = await api('/v1/me/tracks/containsids=' + encodeURIComponent(id), { bypassCache: true });
       values = Array.isArray(result) ? result : [];
     }
     const first = values[0];
@@ -3817,7 +3815,7 @@ async function pipToggleSaved() {
   renderMiniPlayer();
   try {
     try {
-      await api('/v1/me/library?uris=' + encodeURIComponent(uri), { method: target ? 'PUT' : 'DELETE' });
+      await api('/v1/me/libraryuris=' + encodeURIComponent(uri), { method: target ? 'PUT' : 'DELETE' });
     } catch (error) {
       const msg = String((error && error.message) || '');
       if (!/403|404|405|not found/i.test(msg)) throw error;
@@ -3826,7 +3824,7 @@ async function pipToggleSaved() {
         body: JSON.stringify({ ids: [id] })
       });
     }
-    showToast(target ? 'CanciÃ³n guardada en tu biblioteca.' : 'CanciÃ³n quitada de tu biblioteca.');
+    showToast(target ? 'Canción guardada en tu biblioteca.' : 'Canción quitada de tu biblioteca.');
   } catch (error) {
     pipSaved = previous;
     const msg = (error && error.message) ? error.message : 'Error desconocido';
@@ -3840,7 +3838,7 @@ async function pipToggleSaved() {
 async function pipShareTrack() {
   const url = pipTrackUrl(currentTrack);
   if (!url) {
-    alert('No hay una canciÃ³n para compartir.');
+    alert('No hay una canción para compartir.');
     return;
   }
   try {
