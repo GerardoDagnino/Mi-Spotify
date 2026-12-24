@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 </head>
 <body>
   <header>
@@ -80,6 +80,13 @@
               <button id="export-btn" class="small ghost" title="Descargar copia de tu biblioteca">Exportar</button>
             </div>
           </div>
+          <button id="liked-songs-btn" class="playlist-card liked-songs-card" type="button" data-playlist-id="__liked__" title="Canciones que te gustan">
+            <span class="playlist-cover liked-songs-cover" aria-hidden="true">&#9829;</span>
+            <span class="playlist-copy">
+              <strong>Canciones que te gustan</strong>
+              <small>Tus me gusta</small>
+            </span>
+          </button>
           <div id="playlists"></div>
         </div>
         <div id="ai-sidebar" class="sidebar-section" hidden>
@@ -180,10 +187,10 @@
 
   <div id="logout-modal" class="logout-modal" hidden>
     <div class="logout-card" role="dialog" aria-modal="true" aria-labelledby="logout-modal-title">
-      <h2 id="logout-modal-title">��Cerrar sesi��n?</h2>
-      <p>��Estǭs seguro de que quieres salir de tu cuenta?</p>
+      <h2 id="logout-modal-title">¿Cerrar sesión?</h2>
+      <p>¿Estás seguro de que quieres salir de tu cuenta?</p>
       <div class="logout-actions">
-        <button id="logout-confirm" class="primary">S��, salir</button>
+        <button id="logout-confirm" class="primary">Sí, salir</button>
         <button id="logout-cancel" class="ghost">No, quedarme</button>
       </div>
     </div>
@@ -232,7 +239,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="auth.js?v=15"></script>
-  <script src="app.js?v=80"></script>
+  <script src="app.js?v=81"></script>
   <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
   <script src="ai.js?v=7"></script>

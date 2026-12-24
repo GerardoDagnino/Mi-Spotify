@@ -497,6 +497,29 @@ button.ghost:hover {
   border-color: rgba(30, 215, 96, 0.48);
 }
 
+.liked-songs-card {
+  margin-bottom: 8px;
+  border-color: rgba(30, 215, 96, 0.2);
+  background: rgba(30, 215, 96, 0.06);
+}
+
+.liked-songs-card:hover,
+.liked-songs-card.active {
+  background: rgba(30, 215, 96, 0.14);
+  border-color: rgba(30, 215, 96, 0.48);
+}
+
+.playlist-cover.liked-songs-cover {
+  background: linear-gradient(135deg, #1ed760, #0e8f45);
+  color: #04170b;
+  font-size: 24px;
+  line-height: 1;
+}
+
+#app-screen.youtube-mode #liked-songs-btn {
+  display: none !important;
+}
+
 .playlist-cover {
   position: relative;
   display: grid;

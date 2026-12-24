@@ -53,6 +53,9 @@ const NO_IMAGE_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.o
 const apiGetCache = new Map();
 const HOME_CACHE_KEY = 'spotify_home_cache';
 const HOME_CACHE_TTL = 30 * 60 * 1000;
+const LIKED_SONGS_ID = '__liked__';
+const LIKED_SONGS_NAME = 'Canciones que te gustan';
+const LIKED_TRACKS_CACHE_KEY = 'spotify_liked_tracks';
 
 function isOwnerBrowser() {
   if (localStorage.getItem(OWNER_KEY) === OWNER_EMAIL) return true;
@@ -990,6 +993,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('export-btn').addEventListener('click', exportCatalog);
   document.getElementById('owner-btn').addEventListener('click', activateOwner);
   document.getElementById('home-btn').addEventListener('click', loadHome);
+  const likedSongsButton = document.getElementById('liked-songs-btn');
+  if (likedSongsButton) likedSongsButton.addEventListener('click', loadLikedSongs);
   document.getElementById('search-btn').addEventListener('click', searchTracks);
   const searchInput = document.getElementById('search-input');
   searchInput.addEventListener('input', handleSearchInput);
@@ -1518,6 +1523,133 @@ async function loadAllPlaylists() {
     offset += rows.length;
   }
   return all;
+}
+
+async function fetchLikedTracksPage(offset) {
+  const limit = 50;
+  try {
+    return await api('/v1/me/tracks?limit=' + limit + '&offset=' + offset, { bypassCache: true });
+  } catch (error) {
+    const msg = String((error && error.message) || '');
+    if (!/403|404|405|not found|method/i.test(msg)) throw error;
+    try {
+      return await api('/v1/me/library?type=track&limit=' + limit + '&offset=' + offset, { bypassCache: true });
+    } catch (fallbackError) {
+      const fallbackMsg = String((fallbackError && fallbackError.message) || '');
+      if (!/403|404|405|not found|method/i.test(fallbackMsg)) throw fallbackError;
+      return await api('/v1/me/library?limit=' + limit + '&offset=' + offset, { bypassCache: true });
+    }
+  }
+}
+
+async function loadAllLikedTracks(container) {
+  const all = [];
+  let offset = 0;
+  let total = 0;
+  while (true) {
+    let data;
+    try {
+      data = await fetchLikedTracksPage(offset);
+    } catch (error) {
+      if (all.length) {
+        error.rows = all;
+        error.total = total;
+        error.partial = true;
+      }
+      throw error;
+    }
+    const rows = data.items || [];
+    const pageTracks = rows.map(row => asTrack(row.item) || asTrack(row.track) || asTrack(row)).filter(Boolean);
+    all.push(...pageTracks);
+    total = data.total || total || all.length;
+    if (container) container.textContent = 'Cargando canciones que te gustan. ' + all.length + '/' + total;
+    if (!data.next || rows.length < 50) break;
+    offset += rows.length;
+  }
+  return all;
+}
+
+function mergeLikedTracks(primary, secondary) {
+  const merged = new Map();
+  [...primary, ...secondary].forEach(track => {
+    const uri = trackUriOf(track);
+    if (uri && !merged.has(uri)) merged.set(uri, track);
+  });
+  return Array.from(merged.values());
+}
+
+function renderLikedTracks(tracks, container, playlist, retryMessage = '') {
+  currentPlaylistTracks = tracks.slice();
+  currentPlaylistTrackIds = new Set();
+  container.innerHTML = '';
+  if (retryMessage) {
+    showRetryNotice(container, retryMessage, loadLikedSongs);
+  }
+  if (!tracks.length) {
+    container.appendChild(document.createTextNode('Todavía no tienes canciones con me gusta.'));
+    return;
+  }
+  const trackUris = tracks.map(track => track.uri).filter(Boolean);
+  tracks.forEach((track, index) => {
+    container.appendChild(createTrackRow(
+      track,
+      index + 1,
+      () => playUris(trackUris, false, index, playlist.uri),
+      'Reproducir',
+      { showAdd: true }
+    ));
+  });
+  updatePlayingTrackHighlight(currentTrack);
+}
+
+async function loadLikedSongs() {
+  if (typeof hideAIView === 'function') hideAIView();
+  if (typeof window.hideYouTubeView === 'function') window.hideYouTubeView();
+  artistViewToken += 1;
+  homeViewToken += 1;
+  const playlist = {
+    id: LIKED_SONGS_ID,
+    name: LIKED_SONGS_NAME,
+    uri: 'spotify:collection:tracks',
+    liked: true
+  };
+  currentPlaylist = playlist;
+  currentContext = playlist.uri;
+  currentPlaylistTracks = null;
+  currentPlaylistTrackIds = new Set();
+  setHomeActive(false);
+  activatePlaylistCard(playlist.id);
+  resetSearchField();
+  document.getElementById('playlist-title').textContent = playlist.name;
+  const container = document.getElementById('tracks');
+  const cached = cacheGet(LIKED_TRACKS_CACHE_KEY, []);
+  if (cached.length) {
+    renderLikedTracks(cached, container, playlist, 'Mostrando copia guardada mientras se actualiza.');
+  } else {
+    container.textContent = 'Cargando canciones que te gustan.';
+  }
+  try {
+    const tracks = await loadAllLikedTracks(container);
+    if (currentPlaylist !== playlist || currentContext !== playlist.uri) return;
+    cacheSet(LIKED_TRACKS_CACHE_KEY, tracks);
+    renderLikedTracks(tracks, container, playlist);
+  } catch (error) {
+    if (currentPlaylist !== playlist || currentContext !== playlist.uri) return;
+    const partial = error.rows || [];
+    const merged = mergeLikedTracks(cached, partial);
+    if (merged.length) {
+      cacheSet(LIKED_TRACKS_CACHE_KEY, merged);
+      renderLikedTracks(
+        merged,
+        container,
+        playlist,
+        'Carga incompleta: ' + merged.length + ' de ' + (error.total || '?') + ' canciones. Se puede reintentar.'
+      );
+      return;
+    }
+    container.innerHTML = '';
+    showRetryNotice(container, 'No se pudieron cargar las canciones que te gustan: ' + error.message, loadLikedSongs);
+  }
 }
 
 async function loadAllPlaylistItems(playlistId, container) {
