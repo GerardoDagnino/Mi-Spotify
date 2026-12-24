@@ -2704,104 +2704,477 @@ function createHomeSubsection(title, note, content) {
   return block;
 }
 
+function buildHomeTasteProfile(topTracks, recentItems) {
+  const profile = {
+    knownTrackUris: new Set(),
+    knownTrackIds: new Set(),
+    knownAlbumIds: new Set(),
+    knownArtistIds: new Set(),
+    knownArtistNames: new Set()
+  };
+  const addTrack = track => {
+    if (!track) return;
+    const uri = String(track.uri || '');
+    if (uri) profile.knownTrackUris.add(uri);
+    let id = track.id ? String(track.id) : '';
+    if (!id && uri.startsWith('spotify:track:')) id = uri.split(':')[2] || '';
+    if (id) profile.knownTrackIds.add(id);
+    if (track.album && track.album.id) profile.knownAlbumIds.add(String(track.album.id));
+    (track.artists || []).forEach(artist => {
+      if (!artist) return;
+      if (artist.id) profile.knownArtistIds.add(String(artist.id));
+      const name = normalizeSearchText(artist.name);
+      if (name) profile.knownArtistNames.add(name);
+    });
+  };
+  (Array.isArray(topTracks) ? topTracks : []).forEach(addTrack);
+  (Array.isArray(recentItems) ? recentItems : []).forEach(item => addTrack(item && item.track));
+  getRecentTracks().forEach(addTrack);
+  const likedCache = cacheGet(LIKED_TRACKS_CACHE_KEY, []);
+  if (Array.isArray(likedCache)) likedCache.forEach(addTrack);
+  return profile;
+}
+
+function isKnownRecoTrack(track, profile) {
+  if (!track || !track.uri || !String(track.uri).startsWith('spotify:track:')) return true;
+  if (profile.knownTrackUris.has(track.uri)) return true;
+  const id = track.id ? String(track.id) : String(track.uri).split(':')[2];
+  return !!id && profile.knownTrackIds.has(id);
+}
+
+function isKnownRecoArtist(artist, profile) {
+  if (!artist || !artist.id) return true;
+  if (profile.knownArtistIds.has(String(artist.id))) return true;
+  const name = normalizeSearchText(artist.name);
+  return !!name && profile.knownArtistNames.has(name);
+}
+
+function topTasteGenres(topArtists, limit = 3) {
+  const scores = new Map();
+  (Array.isArray(topArtists) ? topArtists : []).slice(0, 12).forEach((artist, index) => {
+    const weight = Math.max(1, 12 - index);
+    ((artist && artist.genres) || []).forEach(genre => {
+      const key = String(genre || '').trim().toLowerCase();
+      if (!key) return;
+      scores.set(key, (scores.get(key) || 0) + weight);
+    });
+  });
+  return Array.from(scores.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(entry => entry[0]);
+}
+
+function shuffleList(items) {
+  const copy = [...(Array.isArray(items) ? items : [])];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [copy[index], copy[swap]] = [copy[swap], copy[index]];
+  }
+  return copy;
+}
+
+async function fetchRelatedArtistDiscovery(seedArtists, profile) {
+  const responses = await Promise.all(seedArtists.map(async (artist, index) => {
+    try {
+      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/related-artists', { attempts: 1 });
+      return { index, items: data && Array.isArray(data.artists) ? data.artists : [] };
+    } catch (error) {
+      return { index, items: [] };
+    }
+  }));
+  const scored = new Map();
+  responses.forEach(result => {
+    const seedWeight = Math.max(1, seedArtists.length - result.index);
+    result.items.forEach((artist, rank) => {
+      if (isKnownRecoArtist(artist, profile)) return;
+      const score = seedWeight * (1 + Math.max(0, 10 - rank) / 10);
+      const current = scored.get(artist.id);
+      if (current) current.score += score;
+      else scored.set(artist.id, { artist, score });
+    });
+  });
+  return Array.from(scored.values()).sort((a, b) => (
+    b.score - a.score || (b.artist.popularity || 0) - (a.artist.popularity || 0)
+  ));
+}
+
+async function searchGenreArtistDiscovery(genres, market, profile) {
+  const list = Array.isArray(genres) ? genres.slice(0, 3) : [];
+  if (!list.length) return [];
+  const suffix = '&type=artist&limit=10&market=' + encodeURIComponent(market);
+  const responses = await Promise.all(list.map(async (genre, index) => {
+    try {
+      const query = 'genre:"' + genre.replace(/"/g, '') + '"';
+      const data = await api('/v1/search?q=' + encodeURIComponent(query) + suffix, { attempts: 1 });
+      const items = data && data.artists && Array.isArray(data.artists.items) ? data.artists.items : [];
+      return { index, items };
+    } catch (error) {
+      return { index, items: [] };
+    }
+  }));
+  const scored = new Map();
+  responses.forEach(result => {
+    const weight = Math.max(1, list.length - result.index);
+    result.items.forEach(artist => {
+      if (isKnownRecoArtist(artist, profile)) return;
+      const current = scored.get(artist.id);
+      if (current) current.score += weight;
+      else scored.set(artist.id, { artist, score: weight });
+    });
+  });
+  return Array.from(scored.values()).sort((a, b) => (
+    b.score - a.score || (b.artist.popularity || 0) - (a.artist.popularity || 0)
+  ));
+}
+
+async function discoverSimilarRecoArtists(seedArtists, genres, market, profile) {
+  const scored = new Map();
+  const add = (entries, factor) => entries.forEach(entry => {
+    if (!entry || !entry.artist || !entry.artist.id) return;
+    const current = scored.get(entry.artist.id);
+    const value = entry.score * factor;
+    if (current) current.score += value;
+    else scored.set(entry.artist.id, { artist: entry.artist, score: value });
+  });
+  const related = await fetchRelatedArtistDiscovery(seedArtists, profile);
+  add(related, 1);
+  if (related.length < 6 && genres.length) {
+    const byGenre = await searchGenreArtistDiscovery(genres, market, profile);
+    add(byGenre, 0.7);
+  }
+  return Array.from(scored.values()).sort((a, b) => (
+    b.score - a.score || (b.artist.popularity || 0) - (a.artist.popularity || 0)
+  ));
+}
+
+async function fetchSeedTrackRecommendations(topTracks, seedArtists, market, profile) {
+  const artistSeeds = (seedArtists || []).slice(0, 3).map(artist => artist.id).filter(Boolean);
+  const trackSeeds = (topTracks || []).slice(0, 2).map(track => track && track.id).filter(Boolean);
+  if (!artistSeeds.length && !trackSeeds.length) return [];
+  const params = [
+    'limit=20',
+    'market=' + encodeURIComponent(market),
+    artistSeeds.length ? 'seed_artists=' + artistSeeds.map(encodeURIComponent).join(',') : '',
+    trackSeeds.length ? 'seed_tracks=' + trackSeeds.map(encodeURIComponent).join(',') : ''
+  ].filter(Boolean).join('&');
+  try {
+    const data = await api('/v1/recommendations?' + params, { attempts: 1 });
+    const tracks = data && Array.isArray(data.tracks) ? data.tracks : [];
+    return tracks.filter(track => !isKnownRecoTrack(track, profile));
+  } catch (error) {
+    return [];
+  }
+}
+
+const discoveryArtistAlbumsCache = new Map();
+
+function loadDiscoveryArtistAlbums(artist, market, limit = 6) {
+  if (!artist || !artist.id) return Promise.resolve([]);
+  const key = artist.id + '|' + String(market || '').toUpperCase();
+  let pending = discoveryArtistAlbumsCache.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market));
+        const items = data && Array.isArray(data.items) ? data.items : [];
+        if (items.length) {
+          return items.map(album => {
+            if (!album || !album.id) return null;
+            if (Array.isArray(album.artists) && album.artists.length) return album;
+            return { ...album, artists: [{ id: artist.id, name: artist.name || 'Artista' }] };
+          }).filter(Boolean);
+        }
+      } catch (error) {}
+      return searchArtistAlbums(artist, market, 10);
+    })().catch(() => []).then(items => (Array.isArray(items) ? items : []).slice(0, limit));
+    discoveryArtistAlbumsCache.set(key, pending);
+    pending.then(items => {
+      if (!items.length) discoveryArtistAlbumsCache.delete(key);
+    });
+  }
+  return pending;
+}
+
+async function fetchKnownArtistAlbumLists(artists, market) {
+  return Promise.all((artists || []).map(async artist => {
+    try {
+      const data = await api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=20&market=' + encodeURIComponent(market));
+      return { artist, albums: data && Array.isArray(data.items) ? data.items : [] };
+    } catch (error) {
+      return { artist, albums: [] };
+    }
+  }));
+}
+
+function sortRecoAlbums(albums) {
+  const seen = new Set();
+  return (Array.isArray(albums) ? albums : [])
+    .filter(album => {
+      if (!album || !album.id || seen.has(album.id)) return false;
+      seen.add(album.id);
+      return !isLiveAlbum(album);
+    })
+    .sort((a, b) => {
+      const typeDiff = (a.album_type === 'album' ? 0 : 1) - (b.album_type === 'album' ? 0 : 1);
+      if (typeDiff) return typeDiff;
+      return String(b.release_date || '').localeCompare(String(a.release_date || ''));
+    });
+}
+
+function prepareKnownAlbumRecommendations(albumLists, profile, perArtist = 2) {
+  const fresh = [];
+  (albumLists || []).forEach(result => {
+    if (!result || !result.artist) return;
+    sortRecoAlbums(result.albums)
+      .filter(album => !profile.knownAlbumIds.has(String(album.id)))
+      .slice(0, perArtist)
+      .forEach(album => fresh.push({ album, artist: result.artist }));
+  });
+  return fresh;
+}
+
+function selectKnownArtistTrackAlbums(albumLists, profile, perArtist = 2) {
+  const selections = [];
+  (albumLists || []).forEach(result => {
+    if (!result || !result.artist) return;
+    const candidates = sortRecoAlbums(result.albums);
+    const fresh = candidates.filter(album => !profile.knownAlbumIds.has(String(album.id)));
+    const known = candidates.filter(album => profile.knownAlbumIds.has(String(album.id)));
+    const chosen = fresh.slice(0, perArtist);
+    if (chosen.length < perArtist && known.length) chosen.push(known[0]);
+    chosen.slice(0, perArtist).forEach(album => selections.push({ album, artist: result.artist }));
+  });
+  return selections;
+}
+
+async function fetchRecoTracksFromAlbumSelections(selections, market, profile) {
+  const results = await Promise.all((selections || []).map(async selection => {
+    try {
+      const data = await api('/v1/albums/' + encodeURIComponent(selection.album.id) + '/tracks?limit=10&market=' + encodeURIComponent(market));
+      const items = data && Array.isArray(data.items) ? data.items : [];
+      return items.map(track => ({ ...track, album: selection.album }))
+        .filter(track => !isKnownRecoTrack(track, profile));
+    } catch (error) {
+      return [];
+    }
+  }));
+  return results.flat();
+}
+
+function pickRecoTracks(knownPool, discoveryPool, limit = 8) {
+  const queues = [shuffleList(knownPool), shuffleList(discoveryPool)];
+  const selected = [];
+  const seen = new Set();
+  const counts = new Map();
+  const skipped = [];
+  let progressed = true;
+  while (selected.length < limit && progressed) {
+    progressed = false;
+    for (const queue of queues) {
+      while (queue.length) {
+        const track = queue.shift();
+        if (!track || !track.uri || seen.has(track.uri)) continue;
+        const mainArtist = (track.artists && track.artists[0]) || {};
+        const artistKey = mainArtist.id ? String(mainArtist.id) : (normalizeSearchText(mainArtist.name) || '?');
+        if ((counts.get(artistKey) || 0) >= 2) {
+          skipped.push(track);
+          continue;
+        }
+        seen.add(track.uri);
+        counts.set(artistKey, (counts.get(artistKey) || 0) + 1);
+        selected.push(track);
+        progressed = true;
+        break;
+      }
+      if (selected.length >= limit) break;
+    }
+  }
+  for (const track of skipped) {
+    if (selected.length >= limit) break;
+    if (!track || !track.uri || seen.has(track.uri)) continue;
+    seen.add(track.uri);
+    selected.push(track);
+  }
+  return selected;
+}
+
+function pickRecoAlbums(discoveryAlbumLists, freshKnownAlbums, profile, limit = 12) {
+  const seen = new Set();
+  const perArtist = new Map();
+  const take = album => {
+    if (!album || !album.id || seen.has(String(album.id))) return false;
+    if (profile.knownAlbumIds.has(String(album.id))) return false;
+    if (isLiveAlbum(album)) return false;
+    const artistId = (album.artists && album.artists[0] && album.artists[0].id) || ('album:' + album.id);
+    if ((perArtist.get(artistId) || 0) >= 2) return false;
+    seen.add(String(album.id));
+    perArtist.set(artistId, (perArtist.get(artistId) || 0) + 1);
+    return true;
+  };
+  const queues = [
+    shuffleList((discoveryAlbumLists || []).flat()),
+    shuffleList((freshKnownAlbums || []).map(entry => entry.album))
+  ];
+  const selected = [];
+  let progressed = true;
+  while (selected.length < limit && progressed) {
+    progressed = false;
+    for (const queue of queues) {
+      while (queue.length) {
+        const album = queue.shift();
+        if (take(album)) {
+          selected.push(album);
+          progressed = true;
+          break;
+        }
+      }
+      if (selected.length >= limit) break;
+    }
+  }
+  return selected;
+}
+
+async function searchGenreTrackDiscovery(genres, market, profile, limit = 12) {
+  const list = Array.isArray(genres) ? genres.slice(0, 2) : [];
+  if (!list.length) return [];
+  const responses = await Promise.all(list.map(async genre => {
+    try {
+      const query = 'genre:"' + genre.replace(/"/g, '') + '"';
+      const data = await api('/v1/search?q=' + encodeURIComponent(query) + '&type=track&limit=10&market=' + encodeURIComponent(market), { attempts: 1 });
+      return data && data.tracks && Array.isArray(data.tracks.items) ? data.tracks.items : [];
+    } catch (error) {
+      return [];
+    }
+  }));
+  const seen = new Set();
+  return shuffleList(responses.flat()).filter(track => {
+    if (!track || !track.uri || seen.has(track.uri) || isKnownRecoTrack(track, profile)) return false;
+    seen.add(track.uri);
+    return true;
+  }).slice(0, limit);
+}
+
+function renderHomeRecommendations(body, result) {
+  body.innerHTML = '';
+  let rendered = false;
+  const tracks = Array.isArray(result.tracks) ? result.tracks : [];
+  const albums = Array.isArray(result.albums) ? result.albums : [];
+  const artists = Array.isArray(result.artists) ? result.artists.filter(artist => artist && artist.id) : [];
+  if (tracks.length) {
+    body.appendChild(createHomeSubsection(
+      'Canciones para ti',
+      result.trackNote || 'Descubrimientos según tus artistas top',
+      createHomeTrackGrid(tracks)
+    ));
+    rendered = true;
+  }
+  if (albums.length) {
+    body.appendChild(createHomeSubsection(
+      'Álbumes para ti',
+      result.albumNote || 'Novedades de tus artistas',
+      createAlbumGrid(albums, 16)
+    ));
+    rendered = true;
+  }
+  if (artists.length) {
+    const artistCards = document.createElement('div');
+    artistCards.className = 'home-grid';
+    artists.slice(0, 8).forEach(artist => {
+      artistCards.appendChild(createHomeMediaCard({
+        name: artist.name || 'Artista',
+        images: artist.images || [],
+        subtitle: (artist.genres || []).slice(0, 2).join(', ') || 'Artista',
+        badge: 'Artista',
+        className: 'home-media-card--artist',
+        title: 'Abrir ' + (artist.name || 'artista'),
+        onClick: () => loadArtistPage(artist)
+      }));
+    });
+    if (artistCards.children.length) {
+      body.appendChild(createHomeSubsection(
+        'Artistas para ti',
+        result.artistNote || 'Similares a lo que más escuchas',
+        artistCards
+      ));
+      rendered = true;
+    }
+  }
+  if (!rendered) showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
+  updatePlayingTrackHighlight(currentTrack);
+}
+
 async function fillHomeRecommendations(body, topArtists, topTracks, token, options = {}) {
   const offline = !!options.offline;
+  const recentItems = options.recentItems || [];
   body.innerHTML = '';
   const loading = document.createElement('p');
   loading.className = 'home-empty';
-  loading.textContent = 'Preparando recomendaciones…';
+  loading.textContent = 'Buscando artistas y canciones parecidas a tus gustos.';
   body.appendChild(loading);
 
-  const artists = topArtists.slice(0, 3).filter(artist => artist && artist.id);
-  if (!artists.length) {
+  const allTopArtists = Array.isArray(topArtists) ? topArtists.filter(artist => artist && artist.id) : [];
+  const seedArtists = allTopArtists.slice(0, 4);
+  if (!seedArtists.length) {
     showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
     return;
   }
   const market = (currentUser && currentUser.country) || 'US';
-  // Si estamos mostrando datos guardados (Spotify limitado/sin red), no hacemos
-  // más llamadas: solo mostramos "Artistas para ti" con lo que ya tenemos.
-  const [trackResults, albumResults] = offline
-    ? [[], []]
-    : await Promise.all([
-      Promise.all(artists.map(artist => loadArtistTopTracks(artist, market))),
-      Promise.all(artists.map(artist => (
-        api('/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market))
-          .catch(() => null)
-      )))
-    ]);
+
+  if (offline) {
+    renderHomeRecommendations(body, {
+      artists: allTopArtists.slice(0, 6),
+      artistNote: 'Los que más escuchas'
+    });
+    return;
+  }
+
+  const profile = buildHomeTasteProfile(topTracks, recentItems);
+  const genres = topTasteGenres(allTopArtists, 3);
+  const candidates = await discoverSimilarRecoArtists(seedArtists, genres, market, profile);
+  if (token !== homeViewToken || !body.isConnected) return;
+  const discoveryArtists = candidates.map(entry => entry.artist).slice(0, 8);
+  const seedTrackRecommendationsPromise = fetchSeedTrackRecommendations(topTracks, seedArtists, market, profile);
+
+  const knownSeeds = seedArtists.slice(0, 3);
+  const discoveryContentArtists = discoveryArtists.slice(0, 3);
+  const [knownAlbumLists, discoveryAlbumLists, discoveryTopLists, seedRecommendedTracks] = await Promise.all([
+    fetchKnownArtistAlbumLists(knownSeeds, market),
+    Promise.all(discoveryContentArtists.map(artist => loadDiscoveryArtistAlbums(artist, market, 6))),
+    Promise.all(discoveryContentArtists.map(artist => loadArtistTopTracks(artist, market, 5))),
+    seedTrackRecommendationsPromise
+  ]);
   if (token !== homeViewToken || !body.isConnected) return;
 
-  const userTopIds = new Set();
-  topTracks.forEach(track => {
-    if (track && track.id) userTopIds.add('id:' + track.id);
-    if (track && track.uri) userTopIds.add('uri:' + track.uri);
-  });
+  const freshKnownAlbums = prepareKnownAlbumRecommendations(knownAlbumLists, profile, 2);
+  const knownAlbumSelections = selectKnownArtistTrackAlbums(knownAlbumLists, profile, 2);
+  const knownAlbumTracks = await fetchRecoTracksFromAlbumSelections(knownAlbumSelections, market, profile);
+  if (token !== homeViewToken || !body.isConnected) return;
 
-  const allTracks = [];
-  const seenTracks = new Set();
-  trackResults.forEach(tracks => {
-    (Array.isArray(tracks) ? tracks : []).forEach(track => {
-      if (!track || !track.uri || seenTracks.has(track.uri)) return;
-      seenTracks.add(track.uri);
-      allTracks.push(track);
-    });
-  });
-  let recommendedTracks = allTracks.filter(track => (
-    !userTopIds.has('id:' + track.id) && !userTopIds.has('uri:' + track.uri)
-  ));
-  if (recommendedTracks.length < 4) recommendedTracks = allTracks;
-  recommendedTracks = recommendedTracks.slice(0, 8);
+  const knownTrackPool = knownAlbumTracks.filter(track => !isKnownRecoTrack(track, profile));
+  const discoveryTrackPool = [
+    ...seedRecommendedTracks,
+    ...discoveryTopLists.flat()
+  ].filter(track => !isKnownRecoTrack(track, profile));
 
-  const albums = [];
-  const seenAlbums = new Set();
-  albumResults.forEach(data => {
-    (data && data.items || []).forEach(album => {
-      if (!album || !album.id || seenAlbums.has(album.id)) return;
-      seenAlbums.add(album.id);
-      albums.push(album);
-    });
-  });
-  const sortedAlbums = albums.sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
-  const studioAlbums = sortedAlbums.filter(album => !isLiveAlbum(album));
-  const recommendedAlbums = (studioAlbums.length ? studioAlbums : sortedAlbums).slice(0, 16);
+  let selectedTracks = pickRecoTracks(knownTrackPool, discoveryTrackPool, 8);
+  if (selectedTracks.length < 6 && genres.length) {
+    const fallbackTracks = await searchGenreTrackDiscovery(genres.slice(0, 2), market, profile, 12);
+    if (token !== homeViewToken || !body.isConnected) return;
+    discoveryTrackPool.push(...fallbackTracks);
+    selectedTracks = pickRecoTracks(knownTrackPool, discoveryTrackPool, 8);
+  }
 
-  body.innerHTML = '';
-  let rendered = false;
-  if (recommendedTracks.length) {
-    body.appendChild(createHomeSubsection(
-      'Canciones para ti',
-      'Descubrimientos según tus artistas top',
-      createHomeTrackGrid(recommendedTracks)
-    ));
-    rendered = true;
-  }
-  if (recommendedAlbums.length) {
-    body.appendChild(createHomeSubsection(
-      'Álbumes para ti',
-      'Novedades de tus artistas',
-      createAlbumGrid(recommendedAlbums, 16)
-    ));
-    rendered = true;
-  }
-  const artistCards = document.createElement('div');
-  artistCards.className = 'home-grid';
-  topArtists.slice(0, 6).forEach(artist => {
-    artistCards.appendChild(createHomeMediaCard({
-      name: artist.name || 'Artista',
-      images: artist.images || [],
-      subtitle: (artist.genres || []).slice(0, 2).join(' · ') || 'Artista',
-      badge: 'Artista',
-      className: 'home-media-card--artist',
-      title: 'Abrir ' + (artist.name || 'artista'),
-      onClick: () => loadArtistPage(artist)
-    }));
+  const selectedAlbums = pickRecoAlbums(discoveryAlbumLists, freshKnownAlbums, profile, 12);
+  const artistsToRender = discoveryArtists.length ? discoveryArtists : allTopArtists.slice(0, 6);
+  renderHomeRecommendations(body, {
+    tracks: selectedTracks,
+    trackNote: 'Temas que aún no escuchas, de tus artistas y de otros parecidos',
+    albums: selectedAlbums,
+    albumNote: 'Discos nuevos para ti, de artistas tuyos y similares',
+    artists: artistsToRender,
+    artistNote: discoveryArtists.length ? 'Parecidos a los que más escuchas, para descubrir' : 'Los que más escuchas'
   });
-  if (artistCards.children.length) {
-    body.appendChild(createHomeSubsection('Artistas para ti', 'Los que más escuchas', artistCards));
-    rendered = true;
-  }
-  if (!rendered) showHomeMessage(body, 'No se pudieron cargar recomendaciones personalizadas.');
-  updatePlayingTrackHighlight(currentTrack);
 }
 
 async function loadHome() {
@@ -2927,7 +3300,7 @@ async function loadHome() {
   fillHomeMixes(mixSection.body, topArtists);
   fillHomeRecent(recentSection.body, recentItems);
   fillHomeStations(stationSection.body, topArtists);
-  fillHomeRecommendations(recoSection.body, topArtists, topTracks, token, { offline: usingCache });
+  fillHomeRecommendations(recoSection.body, topArtists, topTracks, token, { offline: usingCache, recentItems });
 }
 
 function createArtistBlock(title, note, content) {
