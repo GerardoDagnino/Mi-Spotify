@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=32" charset="UTF-8" />
+  <link rel="stylesheet" href="styles.css?v=30" />
 </head>
 <body>
   <header>
@@ -95,7 +95,7 @@
       <div class="tracks-panel">
         <div class="search-row">
           <span class="search-icon" aria-hidden="true"></span>
-          <input id="search-input" type="search" placeholder="Buscar artistas, canciones, álbumes" />
+          <input id="search-input" type="search" placeholder="Buscar artistas, canciones, álbumes…" />
           <button id="search-btn">Buscar</button>
           <div id="search-suggestions" class="search-suggestions" hidden></div>
         </div>
@@ -108,7 +108,7 @@
           </div>
           <div class="youtube-toolbar">
             <button id="youtube-theater-btn" class="small ghost" type="button">Modo teatro</button>
-            <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnóstico</button>
+            <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnostico</button>
           </div>
           <p id="youtube-status" class="youtube-status" hidden></p>
           <div id="youtube-player-wrap" class="youtube-player-wrap" hidden>
@@ -131,7 +131,7 @@
             </div>
             <div id="ai-messages" class="ai-messages" aria-live="polite">
               <div class="ai-msg ai-msg-bot">
-                <div class="ai-msg-bubble">Hola, soy tu asistente IA. ¿En qué te ayudo</div>
+                <div class="ai-msg-bubble">Hola, soy tu asistente IA. En que te ayudo?</div>
               </div>
             </div>
             <p id="ai-status" class="youtube-status" hidden></p>
@@ -180,10 +180,10 @@
 
   <div id="logout-modal" class="logout-modal" hidden>
     <div class="logout-card" role="dialog" aria-modal="true" aria-labelledby="logout-modal-title">
-      <h2 id="logout-modal-title">¿Cerrar sesión?</h2>
-      <p>¿Estás seguro de que quieres salir de tu cuenta?</p>
+      <h2 id="logout-modal-title">��Cerrar sesi��n?</h2>
+      <p>��Estǭs seguro de que quieres salir de tu cuenta?</p>
       <div class="logout-actions">
-        <button id="logout-confirm" class="primary">Sí, salir</button>
+        <button id="logout-confirm" class="primary">S��, salir</button>
         <button id="logout-cancel" class="ghost">No, quedarme</button>
       </div>
     </div>
@@ -231,10 +231,10 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="auth.js?v=17" charset="UTF-8"></script>
-  <script src="app.js?v=87" charset="UTF-8"></script>
-  <script src="youtube.js?v=6" charset="UTF-8"></script>
+  <script src="auth.js?v=15"></script>
+  <script src="app.js?v=80"></script>
+  <script src="youtube.js?v=4"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
-  <script src="ai.js?v=9" charset="UTF-8"></script>
+  <script src="ai.js?v=7"></script>
 </body>
 </html>
