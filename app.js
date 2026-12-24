@@ -2828,6 +2828,79 @@ async function searchGenreArtistDiscovery(genres, market, profile) {
   ));
 }
 
+async function fetchDeezerRelatedNames(artist) {
+  const name = String(artist && artist.name || '').trim();
+  if (!name) return [];
+  try {
+    const response = await fetchWithTimeout(
+      getProxyUrl() + '/artist-related?name=' + encodeURIComponent(name) + '&limit=10',
+      {},
+      12000
+    );
+    if (!response.ok) return [];
+    const data = await response.json();
+    return data && Array.isArray(data.artists) ? data.artists : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+async function resolveSimilarArtistOnSpotify(name, market, profile) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return null;
+  const needle = normalizeSearchText(cleanName);
+  try {
+    const data = await api(
+      '/v1/search?q=' + encodeURIComponent(cleanName) + '&type=artist&limit=5&market=' + encodeURIComponent(market),
+      { attempts: 1 }
+    );
+    const items = data && data.artists && Array.isArray(data.artists.items) ? data.artists.items : [];
+    return items.find(artist => {
+      if (isKnownRecoArtist(artist, profile)) return false;
+      const nameKey = normalizeSearchText(artist.name);
+      return !!nameKey && (nameKey === needle || nameKey.includes(needle) || needle.includes(nameKey));
+    }) || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function fetchDeezerArtistDiscovery(seedArtists, market, profile) {
+  const seeds = (seedArtists || []).slice(0, 3);
+  if (!seeds.length) return [];
+  const responses = await Promise.all(seeds.map(async (artist, index) => ({
+    index,
+    items: await fetchDeezerRelatedNames(artist)
+  })));
+  const scoreMap = new Map();
+  responses.forEach(result => {
+    const seedWeight = Math.max(1, seeds.length - result.index);
+    result.items.forEach((item, rank) => {
+      const name = String(item && item.name || '').trim();
+      const key = normalizeSearchText(name);
+      if (!key || profile.knownArtistNames.has(key)) return;
+      const score = seedWeight * (1 + Math.max(0, 10 - rank) / 10);
+      const current = scoreMap.get(key);
+      if (current) current.score += score;
+      else scoreMap.set(key, { name, score });
+    });
+  });
+  const candidates = Array.from(scoreMap.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 8);
+  const resolved = await Promise.all(candidates.map(async entry => {
+    const artist = await resolveSimilarArtistOnSpotify(entry.name, market, profile);
+    return artist ? { artist, score: entry.score } : null;
+  }));
+  const seenIds = new Set();
+  return resolved.filter(Boolean).filter(entry => {
+    const id = String(entry.artist.id);
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    return true;
+  }).sort((a, b) => b.score - a.score);
+}
+
 async function discoverSimilarRecoArtists(seedArtists, genres, market, profile) {
   const scored = new Map();
   const add = (entries, factor) => entries.forEach(entry => {
@@ -2837,15 +2910,37 @@ async function discoverSimilarRecoArtists(seedArtists, genres, market, profile) 
     if (current) current.score += value;
     else scored.set(entry.artist.id, { artist: entry.artist, score: value });
   });
-  const related = await fetchRelatedArtistDiscovery(seedArtists, profile);
-  add(related, 1);
-  if (related.length < 6 && genres.length) {
+  const deezer = await fetchDeezerArtistDiscovery(seedArtists, market, profile);
+  add(deezer, 2);
+  if (deezer.length < 6 && genres.length) {
     const byGenre = await searchGenreArtistDiscovery(genres, market, profile);
     add(byGenre, 0.7);
+  }
+  if (scored.size < 4) {
+    const related = await fetchRelatedArtistDiscovery(seedArtists, profile);
+    add(related, 0.8);
   }
   return Array.from(scored.values()).sort((a, b) => (
     b.score - a.score || (b.artist.popularity || 0) - (a.artist.popularity || 0)
   ));
+}
+
+function collectUnknownArtistsFromTracks(tracks, profile, limit = 6) {
+  const found = new Map();
+  (tracks || []).forEach(track => {
+    (track && track.artists || []).forEach((artist, index) => {
+      if (!artist || !artist.id || isKnownRecoArtist(artist, profile)) return;
+      const id = String(artist.id);
+      const score = index === 0 ? 1 : 0.4;
+      const current = found.get(id);
+      if (current) current.score += score;
+      else found.set(id, { artist, score });
+    });
+  });
+  return Array.from(found.values())
+    .sort((a, b) => b.score - a.score)
+    .map(entry => entry.artist)
+    .slice(0, limit);
 }
 
 async function fetchSeedTrackRecommendations(topTracks, seedArtists, market, profile) {
@@ -3130,10 +3225,15 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   }
 
   const profile = buildHomeTasteProfile(topTracks, recentItems);
+  allTopArtists.forEach(artist => {
+    profile.knownArtistIds.add(String(artist.id));
+    const name = normalizeSearchText(artist.name);
+    if (name) profile.knownArtistNames.add(name);
+  });
   const genres = topTasteGenres(allTopArtists, 3);
   const candidates = await discoverSimilarRecoArtists(seedArtists, genres, market, profile);
   if (token !== homeViewToken || !body.isConnected) return;
-  const discoveryArtists = candidates.map(entry => entry.artist).slice(0, 8);
+  let discoveryArtists = candidates.map(entry => entry.artist).slice(0, 6);
   const seedTrackRecommendationsPromise = fetchSeedTrackRecommendations(topTracks, seedArtists, market, profile);
 
   const knownSeeds = seedArtists.slice(0, 3);
@@ -3150,6 +3250,18 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   const knownAlbumSelections = selectKnownArtistTrackAlbums(knownAlbumLists, profile, 2);
   const knownAlbumTracks = await fetchRecoTracksFromAlbumSelections(knownAlbumSelections, market, profile);
   if (token !== homeViewToken || !body.isConnected) return;
+
+  if (discoveryArtists.length < 6) {
+    const extraArtists = collectUnknownArtistsFromTracks([...knownAlbumTracks, ...seedRecommendedTracks], profile, 6);
+    const knownIds = new Set(discoveryArtists.map(artist => String(artist.id)));
+    extraArtists.forEach(artist => {
+      if (discoveryArtists.length >= 6) return;
+      const id = String(artist.id);
+      if (knownIds.has(id)) return;
+      knownIds.add(id);
+      discoveryArtists.push(artist);
+    });
+  }
 
   const knownTrackPool = knownAlbumTracks.filter(track => !isKnownRecoTrack(track, profile));
   const discoveryTrackPool = [

@@ -58,6 +58,9 @@ async function handle(request) {
   if (request.method === 'GET' && (path === '/artist-top' || path.endsWith('/artist-top'))) {
     return handleArtistTop(url);
   }
+  if (request.method === 'GET' && (path === '/artist-related' || path.endsWith('/artist-related'))) {
+    return handleArtistRelated(url);
+  }
   if (request.method === 'GET' && (path === '/youtube-search' || path.endsWith('/youtube-search'))) {
     return handleYouTubeSearch(url);
   }
@@ -145,6 +148,55 @@ async function handleArtistTop(url) {
     : [];
 
   return json({ artist: entity && entity.name || '', tracks: tracks });
+}
+
+function normalizeRelatedName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchDeezerJson(target) {
+  let response;
+  try {
+    response = await fetch(target, {
+      headers: { 'Accept': 'application/json', 'User-Agent': 'MiSpotifyWorker/1.0' },
+      cf: { cacheTtl: 86400, cacheEverything: true }
+    });
+  } catch (error) {
+    throw new Error('No se pudo conectar con Deezer: ' + error.message);
+  }
+  if (!response.ok) throw new Error('Deezer respondio HTTP ' + response.status);
+  return response.json();
+}
+
+async function handleArtistRelated(url) {
+  const name = String(url.searchParams.get('name') || '').trim();
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 10, 1), 20);
+  if (!name) return json({ error: { message: 'Falta el nombre del artista.' } }, 400);
+  try {
+    const search = await fetchDeezerJson('https://api.deezer.com/search/artist?q=' + encodeURIComponent(name) + '&limit=5');
+    const candidates = search && Array.isArray(search.data)
+      ? search.data.filter(item => item && item.id && item.name)
+      : [];
+    const needle = normalizeRelatedName(name);
+    const match = candidates.find(item => normalizeRelatedName(item.name) === needle) || candidates[0];
+    if (!match) return json({ artists: [] });
+    const related = await fetchDeezerJson('https://api.deezer.com/artist/' + encodeURIComponent(match.id) + '/related?limit=' + limit);
+    const artists = (related && Array.isArray(related.data) ? related.data : [])
+      .filter(item => item && item.name)
+      .map(item => ({
+        name: item.name,
+        picture: item.picture_medium || item.picture_big || item.picture || '',
+        fans: Number(item.nb_fan) || 0
+      }));
+    return json({ artist: match.name, artists });
+  } catch (error) {
+    return json({ error: { message: error.message || 'No se pudieron cargar artistas parecidos.' } }, 502);
+  }
 }
 
 async function handleEcho(request) {
