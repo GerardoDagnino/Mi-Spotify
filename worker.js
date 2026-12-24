@@ -509,10 +509,9 @@ async function extractFromYouTubeWatch(id) {
 
 
 async function handleAIChat(request) {
-  // Gemini key is stored as Worker secret GEMINI_API_KEY (never in frontend)
-  const apiKey = (typeof GEMINI_API_KEY !== 'undefined' && GEMINI_API_KEY) ? String(GEMINI_API_KEY) : '';
+  const apiKey = (typeof GROQ_API_KEY !== 'undefined' && GROQ_API_KEY) ? String(GROQ_API_KEY).trim() : '';
   if (!apiKey) {
-    return json({ error: { message: 'Falta configurar GEMINI_API_KEY en el Worker.' } }, 500);
+    return json({ error: { message: 'Falta configurar GROQ_API_KEY en el Worker.' } }, 500);
   }
 
   let body;
@@ -521,42 +520,53 @@ async function handleAIChat(request) {
   if (!prompt) return json({ error: { message: 'Escribe una pregunta.' } }, 400);
   if (prompt.length > 4000) return json({ error: { message: 'La pregunta es muy larga (max 4000 caracteres).' } }, 400);
 
-  // Optional conversation history from frontend (kept small)
   const incoming = Array.isArray(body && body.messages) ? body.messages : [];
-  const history = incoming.slice(-10).map(m => {
-    const role = (m && m.role === 'user') ? 'user' : 'model';
+  const messages = [{
+    role: 'system',
+    content: 'Eres un asistente util dentro de una pagina web personal. Responde en espanol, claro y directo. Si la pregunta necesita datos actuales de internet, usa la herramienta de busqueda web disponible y da una respuesta concreta.'
+  }];
+  incoming.slice(-10).forEach(m => {
     const text = String(m && (m.text || m.content) || '').trim();
-    return text ? { role, parts: [{ text }] } : null;
-  }).filter(Boolean);
-
-  // Ensure last message is the current prompt
-  if (!history.length || history[history.length - 1].role !== 'user' || history[history.length - 1].parts[0].text !== prompt) {
-    history.push({ role: 'user', parts: [{ text: prompt }] });
+    if (!text) return;
+    const role = (m && m.role === 'user') ? 'user' : 'assistant';
+    messages.push({ role, content: text });
+  });
+  if (!messages.length || messages[messages.length - 1].role !== 'user' || messages[messages.length - 1].content !== prompt) {
+    messages.push({ role: 'user', content: prompt });
   }
 
-  const models = ['gemini-3.8-flash', 'gemini-3-flash-preview'];
-  const payloadBase = {
-    systemInstruction: {
-      parts: [{ text: 'Eres un asistente util dentro de una pagina web personal. Responde en espanol, claro y directo. Si la pregunta necesita datos actuales de internet, usa la herramienta de busqueda de Google cuando este disponible y da una respuesta concreta.' }]
-    },
-    contents: history,
-    tools: [{ google_search: {} }],
-    generationConfig: { temperature: 0.5, maxOutputTokens: 900 }
-  };
+  const models = [
+    { id: 'openai/gpt-oss-120b', browserSearch: true },
+    { id: 'openai/gpt-oss-20b', browserSearch: true },
+    { id: 'llama-3.3-70b-versatile', browserSearch: false }
+  ];
 
   let lastError = 'No se pudo obtener respuesta.';
   let lastStatus = 502;
   for (const model of models) {
-    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+    const payload = {
+      model: model.id,
+      messages,
+      temperature: 0.5,
+      max_completion_tokens: 1800
+    };
+    if (model.browserSearch) {
+      payload.tools = [{ type: 'browser_search' }];
+      payload.reasoning_effort = 'low';
+    }
+
     let r;
     try {
-      r = await fetch(endpoint, {
+      r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payloadBase)
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + apiKey
+        },
+        body: JSON.stringify(payload)
       });
     } catch (e) {
-      lastError = 'No se pudo conectar con Gemini: ' + (e && e.message ? e.message : e);
+      lastError = 'No se pudo conectar con Groq: ' + (e && e.message ? e.message : e);
       lastStatus = 502;
       continue;
     }
@@ -566,29 +576,39 @@ async function handleAIChat(request) {
     try { data = JSON.parse(text); } catch (e) { data = null; }
 
     if (!r.ok) {
-      const msg = (data && data.error && data.error.message) ? data.error.message : ('Gemini HTTP ' + r.status);
+      const msg = (data && data.error && data.error.message) ? data.error.message : ('Groq HTTP ' + r.status);
       lastError = msg;
       lastStatus = r.status;
-      // try next model on model-not-found/quota-ish transient cases; quota may persist but worth trying
-      if (r.status === 404 || r.status === 429 || r.status === 503) continue;
-      return json({ error: { message: friendlyGeminiError(msg, r.status) } }, r.status);
+      if (r.status === 400 || r.status === 404 || r.status === 429 || r.status === 503) continue;
+      return json({ error: { message: friendlyGroqError(msg, r.status) } }, r.status);
     }
 
-    const parts = (((data || {}).candidates || [])[0] || {}).content && (((data || {}).candidates || [])[0] || {}).content.parts || [];
-    const answer = parts.map(p => (p && p.text) ? p.text : '').join('').trim();
-    return json({ ok: true, model, answer: answer || 'Sin respuesta.' });
+    const message = ((((data || {}).choices || [])[0] || {}).message) || {};
+    let answer = '';
+    if (typeof message.content === 'string') answer = message.content;
+    else if (Array.isArray(message.content)) {
+      answer = message.content.map(part => (part && typeof part.text === 'string') ? part.text : '').join('');
+    }
+    answer = answer.trim();
+    return json({ ok: true, model: model.id, answer: answer || 'Sin respuesta.' });
   }
 
-  return json({ error: { message: friendlyGeminiError(lastError, lastStatus) } }, lastStatus);
+  return json({ error: { message: friendlyGroqError(lastError, lastStatus) } }, lastStatus);
 }
 
-function friendlyGeminiError(msg, status) {
+function friendlyGroqError(msg, status) {
   const m = String(msg || '');
-  if (/quota|rate.?limit|exceeded/i.test(m) || status === 429) {
-    return 'La API de Gemini no tiene cuota disponible ahora mismo (limite del plan/cuenta). Revisa tu plan y facturacion en AI Studio: https://aistudio.google.com/rate-limit';
+  if (/invalid.*api.*key|incorrect api key|unauthorized/i.test(m) || status === 401) {
+    return 'La clave de Groq no es valida o fue revocada. Revisa GROQ_API_KEY en el Worker.';
   }
-  if (/not found|no longer available/i.test(m) || status === 404) {
-    return 'El modelo de Gemini no esta disponible para esta clave/proyecto. (' + m + ')';
+  if (/quota|rate.?limit|too many requests|tokens per/i.test(m) || status === 429) {
+    return 'La API de Groq alcanzo el limite de uso o cuota ahora mismo. Espera un momento e intentalo de nuevo.';
   }
-  return m || 'Error al consultar Gemini.';
+  if (/not found|does not exist|no longer available|decommissioned/i.test(m) || status === 404) {
+    return 'El modelo de Groq no esta disponible para esta clave. (' + m + ')';
+  }
+  if (status === 503) {
+    return 'Groq no esta disponible temporalmente. Intentalo de nuevo en un momento.';
+  }
+  return m || 'Error al consultar Groq.';
 }
