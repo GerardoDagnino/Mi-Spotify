@@ -567,13 +567,18 @@ function cacheYouTubeStream(id, data) {
 }
 
 async function extractFromInvidious(id) {
-  const instances = ['https://yt.chocolatemoo53.com'];
+  const instances = ['https://yt.chocolatemoo53.com', 'https://eu.yt.chocolatemoo53.com'];
   const errors = [];
   for (const base of instances) {
     const host = new URL(base).hostname;
     try {
       const r = await fetch(base + '/api/v1/videos/' + encodeURIComponent(id), {
-        headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0' }
+        headers: {
+          'Accept': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36',
+          'Origin': base,
+          'Referer': base + '/'
+        }
       });
       if (!r.ok) { errors.push(host + ' HTTP ' + r.status); continue; }
       const text = await r.text();

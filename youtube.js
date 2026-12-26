@@ -494,6 +494,89 @@ function getWorkerBase() {
     return getWorkerBase() + '/youtube-video?url=' + encodeURIComponent(mediaUrl);
   }
 
+  function parseVideoHeight(label) {
+    const match = String(label || '').match(/(\d+)\s*p/i);
+    return match ? Number(match[1]) : 0;
+  }
+
+  function pickInvidiousStreams(data) {
+    if (!data || data.error) return null;
+    const adaptive = (Array.isArray(data.adaptiveFormats) ? data.adaptiveFormats : [])
+      .filter(f => f && f.url)
+      .map(f => ({
+        url: f.url,
+        mimeType: String(f.type || f.mimeType || ''),
+        bitrate: Number(f.bitrate) || 0,
+        qualityLabel: String(f.qualityLabel || '')
+      }));
+    let videos = adaptive.filter(f => /^video\//i.test(f.mimeType));
+    const avcVideos = videos.filter(f => /^video\/mp4/i.test(f.mimeType) && /avc1/i.test(f.mimeType));
+    if (avcVideos.length) videos = avcVideos;
+    const rankedVideos = videos
+      .map(f => ({ f, height: parseVideoHeight(f.qualityLabel) }))
+      .sort((a, b) => b.height - a.height || b.f.bitrate - a.f.bitrate);
+    const cappedVideos = rankedVideos.filter(v => v.height > 0 && v.height <= 1080);
+    const video = (cappedVideos[0] || rankedVideos[rankedVideos.length - 1] || {}).f;
+
+    let audios = adaptive.filter(f => /^audio\//i.test(f.mimeType));
+    const mp4Audios = audios.filter(f => /^audio\/mp4/i.test(f.mimeType));
+    if (mp4Audios.length) audios = mp4Audios;
+    audios.sort((a, b) => b.bitrate - a.bitrate);
+    const audio = audios[0];
+
+    if (video && audio) {
+      return {
+        ok: true,
+        mode: 'split',
+        video: {
+          url: video.url,
+          mimeType: video.mimeType,
+          quality: video.qualityLabel,
+          bitrate: video.bitrate
+        },
+        audio: {
+          url: audio.url,
+          mimeType: audio.mimeType,
+          bitrate: audio.bitrate
+        }
+      };
+    }
+
+    const muxed = (Array.isArray(data.formatStreams) ? data.formatStreams : [])
+      .filter(f => f && f.url && /^video\//i.test(String(f.type || f.mimeType || '')));
+    muxed.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+    if (muxed[0]) {
+      return {
+        ok: true,
+        mode: 'single',
+        url: muxed[0].url,
+        mimeType: muxed[0].mimeType || muxed[0].type || '',
+        quality: muxed[0].qualityLabel || muxed[0].quality || muxed[0].resolution || ''
+      };
+    }
+    return null;
+  }
+
+  async function fetchInvidiousStream(videoId) {
+    const instances = ['https://yt.chocolatemoo53.com', 'https://eu.yt.chocolatemoo53.com'];
+    for (const base of instances) {
+      try {
+        const r = await fetch(base + '/api/v1/videos/' + encodeURIComponent(videoId), {
+          method: 'GET',
+          headers: { 'Accept': 'application/json' }
+        });
+        if (!r.ok) continue;
+        const data = await r.json();
+        const stream = pickInvidiousStreams(data);
+        if (stream) {
+          stream.source = 'invidious-' + new URL(base).hostname;
+          return stream;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
   function attachSplitAudioSync(video, audio, videoId) {
     const active = () => state.currentVideoId === videoId && state.fallbackActive;
     const syncAudio = (force) => {
@@ -573,14 +656,33 @@ function getWorkerBase() {
     setStatus('Este video esta tardando/bloqueado. Intentando abrir por plan B (ruta alternativa)...');
     showDiag(buildDiagnosticText('plan-b:' + (reason || 'auto')) + '\n\nPlan B: buscando stream alternativo por el worker...');
     try {
-      const r = await fetch(getWorkerBase() + '/youtube-stream?id=' + encodeURIComponent(videoId), { method: 'GET' });
-      const text = await r.text();
+      let r = null;
       let data = null;
-      try { data = JSON.parse(text); } catch (e) { data = null; }
+      let workerError = '';
+      try {
+        r = await fetch(getWorkerBase() + '/youtube-stream?id=' + encodeURIComponent(videoId), { method: 'GET' });
+        const text = await r.text();
+        try { data = JSON.parse(text); } catch (e) { data = null; }
+        if (!r.ok || !data) {
+          workerError = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + r.status);
+        }
+      } catch (error) {
+        workerError = error && error.message ? error.message : 'Error de red';
+        r = null;
+        data = null;
+      }
+      const workerValid = Boolean(r && r.ok && data && (data.url || (data.video && data.video.url && data.audio && data.audio.url)));
+      if (!workerValid) {
+        const invidiousFallback = await fetchInvidiousStream(videoId);
+        if (invidiousFallback) {
+          data = invidiousFallback;
+        } else {
+          throw new Error((workerError || 'No se pudo obtener el stream alternativo.') + ' | invidious sin formatos');
+        }
+      }
       const isSplit = Boolean(data && data.video && data.video.url && data.audio && data.audio.url);
-      if (!r.ok || !data || (!data.url && !isSplit)) {
-        const msg = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + r.status);
-        throw new Error(msg);
+      if (!data || (!data.url && !isSplit)) {
+        throw new Error('Respuesta de stream inválida.');
       }
       if (state.currentVideoId !== videoId) return; // user switched video
 
