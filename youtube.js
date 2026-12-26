@@ -27,7 +27,8 @@ function getWorkerBase() {
     watchdogTimer: null,
     fallbackActive: false,
     fallbackTriedFor: '',
-    fallbackVideoEl: null
+    fallbackVideoEl: null,
+    fallbackAudioEl: null
   };
 
   function $(id) {
@@ -474,18 +475,95 @@ function getWorkerBase() {
     });
   }
 
+  function destroyMediaElement(el) {
+    if (!el) return;
+    try { el.pause(); } catch (e) {}
+    try { el.removeAttribute('src'); el.load(); } catch (e) {}
+    try { el.remove(); } catch (e) {}
+  }
+
   function stopFallbackVideo() {
     state.fallbackActive = false;
-    if (state.fallbackVideoEl) {
-      try { state.fallbackVideoEl.pause(); } catch (e) {}
-      try { state.fallbackVideoEl.removeAttribute('src'); state.fallbackVideoEl.load(); } catch (e) {}
-      try { state.fallbackVideoEl.remove(); } catch (e) {}
-      state.fallbackVideoEl = null;
-    }
+    destroyMediaElement(state.fallbackVideoEl);
+    destroyMediaElement(state.fallbackAudioEl);
+    state.fallbackVideoEl = null;
+    state.fallbackAudioEl = null;
   }
 
   function workerProxyVideoUrl(mediaUrl) {
     return getWorkerBase() + '/youtube-video?url=' + encodeURIComponent(mediaUrl);
+  }
+
+  function attachSplitAudioSync(video, audio, videoId) {
+    const active = () => state.currentVideoId === videoId && state.fallbackActive;
+    const syncAudio = (force) => {
+      if (!active()) return;
+      const target = Number(video.currentTime) || 0;
+      let duration = Number(audio.duration);
+      if (!Number.isFinite(duration) || duration <= 0) duration = target;
+      const clamped = Math.max(0, Math.min(target, Math.max(0, duration - 0.05)));
+      if (force || Math.abs((Number(audio.currentTime) || 0) - target) > 0.35) {
+        try { audio.currentTime = clamped; } catch (e) {}
+      }
+    };
+    const playAudio = () => {
+      if (!active()) return;
+      if (!audio.paused) return;
+      try { audio.playbackRate = video.playbackRate; } catch (e) {}
+      let promise;
+      try { promise = audio.play(); } catch (error) { promise = null; }
+      if (promise && typeof promise.catch === 'function') {
+        promise.catch(error => {
+          if (!active()) return;
+          if (error && error.name === 'NotAllowedError') {
+            try { video.pause(); } catch (e) {}
+            setStatus('Plan B listo (sin audio): pulsa play en el video para activar el sonido.', true);
+          } else if (!error || error.name !== 'AbortError') {
+            setStatus('Plan B: no se pudo reproducir el audio alternativo.', true);
+            showDiag(buildDiagnosticText('plan-b-audio-error') + '\nError de audio: ' + (error && error.message ? error.message : 'desconocido'));
+          }
+        });
+      }
+    };
+    video.addEventListener('play', () => {
+      if (!active()) return;
+      try {
+        audio.playbackRate = video.playbackRate;
+        audio.volume = video.volume;
+        audio.muted = video.muted;
+      } catch (e) {}
+      playAudio();
+    });
+    video.addEventListener('pause', () => { try { audio.pause(); } catch (e) {} });
+    video.addEventListener('ended', () => { try { audio.pause(); } catch (e) {} });
+    video.addEventListener('waiting', () => { try { audio.pause(); } catch (e) {} });
+    video.addEventListener('seeking', () => { try { audio.pause(); } catch (e) {} });
+    video.addEventListener('seeked', () => {
+      if (!active()) return;
+      syncAudio(true);
+      if (!video.paused && !video.ended) playAudio();
+    });
+    video.addEventListener('timeupdate', () => syncAudio(false));
+    video.addEventListener('ratechange', () => { try { audio.playbackRate = video.playbackRate; } catch (e) {} });
+    video.addEventListener('volumechange', () => {
+      try {
+        audio.volume = video.volume;
+        audio.muted = video.muted;
+      } catch (e) {}
+    });
+    video.addEventListener('playing', () => {
+      if (!active()) return;
+      syncAudio(true);
+      playAudio();
+    });
+    audio.addEventListener('loadedmetadata', () => syncAudio(true));
+    audio.addEventListener('error', () => {
+      if (!active()) return;
+      const mediaErr = audio.error ? ('code=' + audio.error.code) : 'desconocido';
+      try { video.pause(); } catch (e) {}
+      setStatus('Plan B: no se pudo cargar el audio alternativo.', true);
+      showDiag(buildDiagnosticText('plan-b-audio-error') + '\nmedia_error: ' + mediaErr);
+    });
   }
 
   async function attemptPlanB(videoId, reason) {
@@ -499,7 +577,8 @@ function getWorkerBase() {
       const text = await r.text();
       let data = null;
       try { data = JSON.parse(text); } catch (e) { data = null; }
-      if (!r.ok || !data || !data.url) {
+      const isSplit = Boolean(data && data.video && data.video.url && data.audio && data.audio.url);
+      if (!r.ok || !data || (!data.url && !isSplit)) {
         const msg = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + r.status);
         throw new Error(msg);
       }
@@ -511,6 +590,7 @@ function getWorkerBase() {
       state.player = null;
       state.playerReady = false;
 
+      stopFallbackVideo();
       const host = $('youtube-player-host');
       if (!host) throw new Error('No existe el contenedor del reproductor.');
       host.innerHTML = '';
@@ -521,16 +601,33 @@ function getWorkerBase() {
       video.autoplay = true;
       video.playsInline = true;
       video.preload = 'auto';
-      video.src = workerProxyVideoUrl(data.url);
+      video.src = workerProxyVideoUrl(isSplit ? data.video.url : data.url);
       host.appendChild(video);
+      let audio = null;
+      if (isSplit) {
+        audio = document.createElement('audio');
+        audio.id = 'youtube-fallback-audio';
+        audio.hidden = true;
+        audio.style.display = 'none';
+        audio.setAttribute('aria-hidden', 'true');
+        audio.preload = 'auto';
+        audio.src = workerProxyVideoUrl(data.audio.url);
+        host.appendChild(audio);
+        state.fallbackAudioEl = audio;
+      }
       state.fallbackVideoEl = video;
       state.fallbackActive = true;
+
+      const sourceLabel = data.source || 'worker';
+      const streamDetails = isSplit
+        ? ('modo: split (video+audio)\nvideo: ' + (data.video.quality || '') + ' ' + (data.video.mimeType || '') + '\naudio: ' + (data.audio.mimeType || '') + ' (' + (Number(data.audio.bitrate) || 0) + ' bps)')
+        : ('modo: single\ncalidad: ' + (data.quality || '') + '\ntipo: ' + (data.mimeType || ''));
 
       video.addEventListener('playing', () => {
         if (state.currentVideoId !== videoId) return;
         clearWatchdog();
         setStatus('Reproduciendo por plan B (ruta alternativa).');
-        showDiag(buildDiagnosticText('plan-b-ok:' + (data.source || 'worker')) + '\nfuente_stream: ' + (data.source || '') + '\ncalidad: ' + (data.quality || '') + '\ntipo: ' + (data.mimeType || ''));
+        showDiag(buildDiagnosticText('plan-b-ok:' + sourceLabel) + '\nfuente_stream: ' + sourceLabel + '\n' + streamDetails);
       });
       video.addEventListener('waiting', () => {
         if (state.currentVideoId !== videoId || !state.fallbackActive) return;
@@ -540,8 +637,10 @@ function getWorkerBase() {
         if (state.currentVideoId !== videoId) return;
         const mediaErr = video.error ? ('code=' + video.error.code) : 'desconocido';
         setStatus('Plan B no pudo reproducir este video. (bloqueo/red/formato)', true);
-        showDiag(buildDiagnosticText('plan-b-video-error') + '\nmedia_error: ' + mediaErr + '\nfuente_stream: ' + (data.source || ''));
+        showDiag(buildDiagnosticText('plan-b-video-error') + '\nmedia_error: ' + mediaErr + '\nfuente_stream: ' + sourceLabel + '\n' + streamDetails);
       });
+
+      if (isSplit) attachSplitAudioSync(video, audio, videoId);
 
       // Try to start playback (click/tap gesture already happened)
       try { const p = video.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {}
