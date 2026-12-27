@@ -2963,16 +2963,6 @@ function isKnownRecoArtist(artist, profile) {
   return !!name && profile.knownArtistNames.has(name);
 }
 
-function hasKnownRecoArtist(artists, profile) {
-  const list = (Array.isArray(artists) ? artists : []).filter(Boolean);
-  if (!list.length) return true;
-  return list.some(artist => {
-    if (artist.id && profile.knownArtistIds.has(String(artist.id))) return true;
-    const name = normalizeSearchText(artist.name).trim();
-    return !!name && profile.knownArtistNames.has(name);
-  });
-}
-
 function isKnownRecoAlbum(album, profile) {
   if (!album || !album.id) return true;
   if (profile.knownAlbumIds.has(String(album.id))) return true;
@@ -3754,45 +3744,69 @@ function pickDiscoveryBuckets(buckets, kind, limit) {
   return selected;
 }
 
+function discoveryQueriesForGenre(genre) {
+  const clean = String(genre || '').replace(/"/g, '').trim();
+  if (!clean) return [];
+  const lower = clean.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const roots = [
+    'reggaeton', 'reggae', 'salsa', 'bachata', 'cumbia', 'merengue', 'bolero', 'vallenato',
+    'rock', 'pop', 'latin', 'electronic', 'electronica', 'dance', 'jazz', 'blues', 'hip hop',
+    'rap', 'r&b', 'soul', 'funk', 'metal', 'punk', 'country', 'folk', 'indie', 'alternative',
+    'classical', 'clasica', 'house', 'techno', 'trap', 'banda', 'corrido', 'k-pop', 'j-pop',
+    'afrobeats', 'amapiano', 'disco', 'grunge', 'ska', 'gospel', 'orquesta', 'trova', 'flamenco', 'tango'
+  ];
+  const root = roots.find(item => lower === item || lower.startsWith(item + ' ') || lower.includes(' ' + item + ' ') || lower.endsWith(' ' + item)) || '';
+  const queries = ['genre:"' + clean + '"'];
+  if (root && root !== lower) queries.push('genre:"' + root + '"');
+  queries.push(clean);
+  return queries.filter((query, index) => queries.indexOf(query) === index);
+}
+
+function collectDiscoveryData(data, bucket, profile) {
+  if (!data || !bucket) return;
+  ((data.artists && data.artists.items) || []).forEach(artist => {
+    if (!artist || !artist.id || isKnownRecoArtist(artist, profile)) return;
+    bucket.artists.push(artist);
+  });
+  ((data.tracks && data.tracks.items) || []).forEach(track => {
+    if (!track || !track.uri || isKnownRecoTrack(track, profile)) return;
+    if (track.album && (isLiveAlbum(track.album) || isKnownRecoAlbum(track.album, profile))) return;
+    bucket.tracks.push(track);
+  });
+  ((data.albums && data.albums.items) || []).forEach(album => {
+    if (!album || !album.id || isLiveAlbum(album) || isKnownRecoAlbum(album, profile)) return;
+    bucket.albums.push(album);
+  });
+}
+
 async function searchDailyGenreDiscovery(genres, market, profile) {
   const list = (Array.isArray(genres) ? genres : []).slice(0, 3);
   const buckets = list.map(() => ({ artists: [], tracks: [], albums: [] }));
   if (!list.length) return buckets;
   const suffix = '&type=artist,track,album&limit=20&market=' + encodeURIComponent(market);
-  const responses = await Promise.all(list.map(async (genre, index) => {
-    const cleanGenre = String(genre || '').replace(/"/g, '').trim();
-    if (!cleanGenre) return { index, data: null };
-    try {
+  let quotaBlocked = false;
+  await Promise.all(list.map(async (genre, index) => {
+    const bucket = buckets[index];
+    const queries = discoveryQueriesForGenre(genre);
+    for (const query of queries) {
+      if (quotaBlocked) break;
+      let hitLimit = false;
       const data = await settleWithin(
-        api('/v1/search?q=' + encodeURIComponent('genre:"' + cleanGenre + '"') + suffix, { attempts: 1 }),
-        4000,
+        api('/v1/search?q=' + encodeURIComponent(query) + suffix, { attempts: 1 }).catch(error => {
+          if (isRateLimitError(error)) hitLimit = true;
+          throw error;
+        }),
+        4500,
         null
       );
-      return { index, data };
-    } catch (error) {
-      return { index, data: null };
+      if (hitLimit) {
+        quotaBlocked = true;
+        break;
+      }
+      collectDiscoveryData(data, bucket, profile);
+      if (bucket.artists.length && bucket.tracks.length && bucket.albums.length) break;
     }
   }));
-  responses.forEach(response => {
-    const data = response && response.data;
-    const bucket = buckets[response && response.index];
-    if (!data || !bucket) return;
-    ((data.artists && data.artists.items) || []).forEach(artist => {
-      if (!artist || !artist.id || isKnownRecoArtist(artist, profile)) return;
-      bucket.artists.push(artist);
-    });
-    ((data.tracks && data.tracks.items) || []).forEach(track => {
-      if (!track || !track.uri || isKnownRecoTrack(track, profile)) return;
-      if (track.album && (isLiveAlbum(track.album) || isKnownRecoAlbum(track.album, profile))) return;
-      if (hasKnownRecoArtist(track.artists, profile)) return;
-      bucket.tracks.push(track);
-    });
-    ((data.albums && data.albums.items) || []).forEach(album => {
-      if (!album || !album.id || isLiveAlbum(album) || isKnownRecoAlbum(album, profile)) return;
-      if (hasKnownRecoArtist(album.artists, profile)) return;
-      bucket.albums.push(album);
-    });
-  });
   return buckets;
 }
 
@@ -3893,13 +3907,11 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
 
   let tracks = pickDiscoveryBuckets(buckets, 'tracks', 12).filter(track =>
     !isKnownRecoTrack(track, profile)
-    && !hasKnownRecoArtist(track.artists, profile)
     && !(track.album && (isLiveAlbum(track.album) || isKnownRecoAlbum(track.album, profile)))
   ).slice(0, 12);
   let albums = pickDiscoveryBuckets(buckets, 'albums', 10).filter(album =>
     !isLiveAlbum(album)
     && !isKnownRecoAlbum(album, profile)
-    && !hasKnownRecoArtist(album.artists, profile)
   ).slice(0, 10);
   let artists = pickDiscoveryBuckets(buckets, 'artists', 10).filter(artist =>
     !isKnownRecoArtist(artist, profile)
@@ -3911,13 +3923,11 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
     if (saved) {
       const savedTracks = (Array.isArray(saved.tracks) ? saved.tracks : []).filter(track =>
         track && !isKnownRecoTrack(track, profile)
-        && !hasKnownRecoArtist(track.artists, profile)
         && !(track.album && (isLiveAlbum(track.album) || isKnownRecoAlbum(track.album, profile)))
       ).slice(0, 12);
       const savedAlbums = (Array.isArray(saved.albums) ? saved.albums : []).filter(album =>
         album && !isLiveAlbum(album)
         && !isKnownRecoAlbum(album, profile)
-        && !hasKnownRecoArtist(album.artists, profile)
       ).slice(0, 10);
       const savedArtists = (Array.isArray(saved.artists) ? saved.artists : []).filter(artist =>
         artist && !isKnownRecoArtist(artist, profile)
