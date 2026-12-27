@@ -62,6 +62,11 @@ const FALLBACK_DISCOVERY_GENRES = ['pop', 'rock', 'electronic'];
 const ARTIST_ALBUMS_CACHE_PREFIX = 'spotify_artist_albums_';
 const ARTIST_ALBUMS_CACHE_TTL = 12 * 60 * 60 * 1000;
 const ALBUM_TRACKS_CACHE_TTL = 24 * 60 * 60 * 1000;
+const API_COOLDOWN_KEY = 'spotify_api_cooldown_until';
+let apiCooldownUntil = 0;
+try {
+  apiCooldownUntil = Number(localStorage.getItem(API_COOLDOWN_KEY)) || 0;
+} catch (error) {}
 
 function isOwnerBrowser() {
   if (localStorage.getItem(OWNER_KEY) === OWNER_EMAIL) return true;
@@ -218,6 +223,38 @@ function isQuotaError(error) {
 
 function isRateLimitError(error) {
   return !!(error && (error.status === 429 || isQuotaError(error) || /429|too many requests|rate limit/i.test(String(error.message || ''))));
+}
+
+function isApiQuotaBlocked() {
+  if (!apiCooldownUntil) return false;
+  if (apiCooldownUntil > Date.now()) return true;
+  apiCooldownUntil = 0;
+  try { localStorage.removeItem(API_COOLDOWN_KEY); } catch (error) {}
+  return false;
+}
+
+async function noteApiRateLimit(response) {
+  let reason = '';
+  if (response) {
+    try {
+      const data = await response.clone().json();
+      reason = data && data.error && data.error.reason ? String(data.error.reason) : '';
+    } catch (error) {}
+  }
+  const seconds = response ? Number(response.headers.get('retry-after')) : 0;
+  let waitMs = Number.isFinite(seconds) && seconds > 0
+    ? seconds * 1000
+    : (reason === 'QUOTA_EXCEEDED' ? 15 * 60 * 1000 : 30 * 1000);
+  waitMs = Math.min(Math.max(waitMs, 15 * 1000), 12 * 60 * 60 * 1000);
+  apiCooldownUntil = Math.max(apiCooldownUntil, Date.now() + waitMs);
+  try { localStorage.setItem(API_COOLDOWN_KEY, String(apiCooldownUntil)); } catch (error) {}
+}
+
+function apiQuotaError() {
+  const error = new Error('Spotify limitó temporalmente la API. Se usarán los respaldos públicos.');
+  error.status = 429;
+  error.reason = 'QUOTA_EXCEEDED';
+  return error;
 }
 
 function setDirectApiBlocked(blocked) {
@@ -1229,6 +1266,13 @@ async function api(path, options = {}) {
       return cached;
     }
   }
+  if (isApiQuotaBlocked()) {
+    debug.status = 'HTTP 429 (espera)';
+    debug.error = 'cuota o límite temporal activo';
+    debug.ms = Date.now() - started;
+    lastApiDebug = debug;
+    throw apiQuotaError();
+  }
 
   let lastResponse = null;
   let lastError = null;
@@ -1253,7 +1297,10 @@ async function api(path, options = {}) {
           lastApiDebug = debug;
           return result;
         }
-        if (response.status === 429 && isJsonResponse(response)) break;
+        if (response.status === 429 && isJsonResponse(response)) {
+          await noteApiRateLimit(response);
+          break;
+        }
         if (!isJsonResponse(response)) setDirectApiBlocked(true);
       } catch (error) {
         lastError = error;
@@ -1283,7 +1330,10 @@ async function api(path, options = {}) {
           lastApiDebug = debug;
           return parseApiResponse(response, path);
         }
-        if (response.status === 429) break;
+        if (response.status === 429) {
+          await noteApiRateLimit(response);
+          break;
+        }
       } catch (error) {
         lastError = error;
         debug.worker = diagError(error);
@@ -1909,18 +1959,6 @@ async function loadAlbum(album, options = {}) {
   let lastError = null;
   let loadedEmptyFromApi = false;
   try {
-    rows = await loadAllAlbumItems(album, container);
-    if (rows.length) {
-      writeAlbumTracksCache(album.id, rows);
-      renderAlbumTracks(rows, container, album);
-      return;
-    }
-    loadedEmptyFromApi = true;
-  } catch (error) {
-    lastError = error;
-  }
-
-  try {
     const fallback = await fetchAlbumTracksFallback(album);
     if (fallback.rows.length) {
       writeAlbumTracksCache(album.id, fallback.rows);
@@ -1928,7 +1966,21 @@ async function loadAlbum(album, options = {}) {
       return;
     }
   } catch (error) {
-    if (!lastError) lastError = error;
+    lastError = error;
+  }
+
+  if (!isApiQuotaBlocked()) {
+    try {
+      rows = await loadAllAlbumItems(album, container);
+      if (rows.length) {
+        writeAlbumTracksCache(album.id, rows);
+        renderAlbumTracks(rows, container, album);
+        return;
+      }
+      loadedEmptyFromApi = true;
+    } catch (error) {
+      lastError = error;
+    }
   }
 
   if (cached.rows.length) {
@@ -2472,6 +2524,10 @@ async function searchArtistTracks(artist, market, limit) {
 }
 
 async function enrichEmbedTracks(tracks, market) {
+  const hasArtwork = track => !!(track && track.album && Array.isArray(track.album.images)
+    && track.album.images.some(image => image && image.url));
+  if (tracks.every(track => hasArtwork(track) && Number(track.duration_ms) > 0)) return tracks;
+  if (isApiQuotaBlocked()) return tracks;
   const ids = tracks.map(track => {
     const parts = String(track.uri || '').split(':');
     return parts.length === 3 ? parts[2] : '';
@@ -2703,27 +2759,27 @@ async function fetchArtistAlbums(artist, market) {
       albums.push(album);
     });
   };
+  try {
+    addAlbums(await fetchArtistDiscographyFallback(artist));
+  } catch (error) {}
   let apiError = null;
   let apiUnavailable = false;
-  try {
-    const data = await settleWithin(api(
-      '/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market),
-      { attempts: 1 }
-    ), 4000, null);
-    if (data) addAlbums(data.items);
-    else apiUnavailable = true;
-  } catch (error) {
-    apiError = error;
-  }
-  if (!albums.length && !apiUnavailable && !isQuotaError(apiError)) {
+  if (!albums.length && !isApiQuotaBlocked()) {
     try {
-      addAlbums(await searchArtistAlbums(artist, market, 10));
-    } catch (error) {}
-  }
-  if (!albums.length) {
-    try {
-      addAlbums(await fetchArtistDiscographyFallback(artist));
-    } catch (error) {}
+      const data = await settleWithin(api(
+        '/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market),
+        { attempts: 1 }
+      ), 4000, null);
+      if (data) addAlbums(data.items);
+      else apiUnavailable = true;
+    } catch (error) {
+      apiError = error;
+    }
+    if (!albums.length && !apiUnavailable && !isQuotaError(apiError)) {
+      try {
+        addAlbums(await searchArtistAlbums(artist, market, 10));
+      } catch (error) {}
+    }
   }
   return albums.slice(0, 12);
 }
@@ -3870,9 +3926,9 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
       missingArtistIds.push(id);
     });
   };
-  listListenedEntries(recentItems, localRecentTracks).forEach(entry => collectMissingArtists(entry.track));
-  if (missingArtistIds.length && token === homeViewToken && body.isConnected) {
-    const requested = missingArtistIds.slice(0, 50);
+  listListenedEntries(recentItems, localRecentTracks).slice(0, 3).forEach(entry => collectMissingArtists(entry.track));
+  if (missingArtistIds.length && !isApiQuotaBlocked() && token === homeViewToken && body.isConnected) {
+    const requested = missingArtistIds.slice(0, 6);
     const data = await settleWithin(
       api('/v1/artists?ids=' + requested.map(id => encodeURIComponent(id)).join(','), { attempts: 1 }),
       2500,
