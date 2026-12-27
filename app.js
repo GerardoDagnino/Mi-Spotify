@@ -52,11 +52,13 @@ const RECENT_TRACKS_KEY = 'spotify_recent_tracks';
 const NO_IMAGE_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%22160%22 viewBox=%220 0 160 160%22%3E%3Crect width=%22160%22 height=%22160%22 fill=%22%23121212%22/%3E%3Ccircle cx=%2280%22 cy=%2280%22 r=%2230%22 fill=%22%231ed760%22/%3E%3C/svg%3E';
 const apiGetCache = new Map();
 const HOME_CACHE_KEY = 'spotify_home_cache';
-const HOME_CACHE_TTL = 30 * 60 * 1000;
+const HOME_RECO_CACHE_KEY = 'spotify_home_reco_cache';
 const LIKED_SONGS_ID = '__liked__';
 const LIKED_SONGS_NAME = 'Canciones que te gustan';
 const LIKED_TRACKS_CACHE_KEY = 'spotify_liked_tracks';
 const DAILY_GENRES_KEY = 'spotify_daily_genres';
+const ARTIST_GENRES_CACHE_KEY = 'spotify_artist_genres';
+const FALLBACK_DISCOVERY_GENRES = ['pop', 'rock', 'electronic'];
 const ARTIST_ALBUMS_CACHE_PREFIX = 'spotify_artist_albums_';
 const ARTIST_ALBUMS_CACHE_TTL = 12 * 60 * 60 * 1000;
 const ALBUM_TRACKS_CACHE_TTL = 24 * 60 * 60 * 1000;
@@ -148,12 +150,14 @@ function recordRecentTrack(track) {
   const entry = {
     uri: track.uri,
     name: track.name || 'Sin título',
-    artists: (track.artists || []).map(artist => ({ name: artist.name || '' })),
+    artists: (track.artists || []).map(artist => ({ id: artist.id || '', name: artist.name || '' })),
     album: {
+      id: (track.album && track.album.id) || '',
       name: (track.album && track.album.name) || '',
       images: (track.album && track.album.images) || []
     },
-    duration_ms: track.duration_ms || 0
+    duration_ms: track.duration_ms || 0,
+    playedAt: Date.now()
   };
   const list = cacheGet(RECENT_TRACKS_KEY, []);
   cacheSet(RECENT_TRACKS_KEY, [entry, ...list.filter(item => item.uri !== entry.uri)].slice(0, 12));
@@ -3007,158 +3011,202 @@ function normalizedGenres(genres) {
     .filter(Boolean)));
 }
 
-function selectDailyTopGenres(artistWeights, genreMap, limit = 3, includeSecondary = false) {
-  const original = new Map();
-  (artistWeights instanceof Map ? artistWeights : []).forEach((weight, artistId) => {
-    if (weight > 0) original.set(String(artistId), weight);
-  });
-  const remaining = new Map(original);
-  const selected = [];
-  while (selected.length < limit && remaining.size) {
-    const scores = new Map();
-    remaining.forEach((weight, artistId) => {
-      normalizedGenres(genreMap.get(artistId)).forEach(genre => {
-        scores.set(genre, (scores.get(genre) || 0) + weight);
-      });
-    });
-    let bestGenre = '';
-    let bestScore = 0;
-    scores.forEach((score, genre) => {
-      if (score > bestScore + 1e-9) {
-        bestScore = score;
-        bestGenre = genre;
-      }
-    });
-    if (!bestGenre) break;
-    selected.push(bestGenre);
-    Array.from(remaining.keys()).forEach(artistId => {
-      if (normalizedGenres(genreMap.get(artistId)).includes(bestGenre)) remaining.delete(artistId);
-    });
-  }
-  if (includeSecondary && selected.length < limit) {
-    const scores = new Map();
-    original.forEach((weight, artistId) => {
-      normalizedGenres(genreMap.get(artistId)).forEach(genre => {
-        scores.set(genre, (scores.get(genre) || 0) + weight);
-      });
-    });
-    Array.from(scores.entries())
-      .sort((a, b) => b[1] - a[1])
-      .forEach(entry => {
-        if (selected.length < limit && !selected.includes(entry[0])) selected.push(entry[0]);
-      });
-  }
-  return selected;
+function readArtistGenreCache() {
+  const raw = cacheGet(ARTIST_GENRES_CACHE_KEY, {});
+  const store = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    ids: store.ids && typeof store.ids === 'object' && !Array.isArray(store.ids) ? store.ids : {},
+    names: store.names && typeof store.names === 'object' && !Array.isArray(store.names) ? store.names : {}
+  };
 }
 
-function dailyTasteGenres(allTopArtists, shortTermArtists, recentItems, genreMap, limit = 3) {
-  const stored = cacheGet(DAILY_GENRES_KEY, {});
-  const history = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
-  (Array.isArray(recentItems) ? recentItems : []).forEach(item => {
-    const track = item && item.track;
-    const dateKey = localDateKey(item && item.played_at);
-    if (!track || !dateKey) return;
-    const artists = (track.artists || []).filter(artist => artist && artist.id);
-    if (!artists.length) return;
-    let day = history[dateKey];
-    if (!day || typeof day !== 'object' || Array.isArray(day)) {
-      day = { artists: {}, artistGenres: {}, events: [], genres: [] };
-    }
-    if (!day.artists || typeof day.artists !== 'object' || Array.isArray(day.artists)) day.artists = {};
-    if (!day.artistGenres || typeof day.artistGenres !== 'object' || Array.isArray(day.artistGenres)) day.artistGenres = {};
-    if (!Array.isArray(day.events)) day.events = [];
-    const trackKey = String(track.uri || track.id || artists.map(artist => artist.id).join(',') || track.name || '');
-    const eventKey = String(item.played_at || '') + '|' + trackKey;
-    if (day.events.includes(eventKey)) return;
-    day.events.push(eventKey);
-    const weight = 1 / artists.length;
-    artists.forEach(artist => {
-      const id = String(artist.id);
-      day.artists[id] = (Number(day.artists[id]) || 0) + weight;
-      const genres = normalizedGenres(genreMap.get(id));
-      if (genres.length) day.artistGenres[id] = genres;
-    });
-    history[dateKey] = day;
-  });
+function cachedArtistGenres(artist, store) {
+  if (!artist) return [];
+  const id = artist.id ? String(artist.id) : '';
+  if (id && store && store.ids && store.ids[id]) {
+    const genres = normalizedGenres(store.ids[id]);
+    if (genres.length) return genres;
+  }
+  const name = normalizeSearchText(artist.name).trim();
+  if (name && store && store.names && store.names[name]) {
+    return normalizedGenres(store.names[name]);
+  }
+  return [];
+}
 
-  const todayKey = localDateKey(new Date());
-  const dates = Object.keys(history)
-    .filter(dateKey => /^\d{4}-\d{2}-\d{2}$/.test(dateKey) && history[dateKey] && typeof history[dateKey] === 'object' && !Array.isArray(history[dateKey]))
+function saveArtistGenreCache(entries) {
+  const store = readArtistGenreCache();
+  let changed = false;
+  (Array.isArray(entries) ? entries : []).forEach(entry => {
+    const genres = normalizedGenres(entry && entry.genres);
+    if (!genres.length) return;
+    const id = entry.id ? String(entry.id) : '';
+    const name = normalizeSearchText(entry.name).trim();
+    if (id) {
+      store.ids[id] = genres;
+      changed = true;
+    }
+    if (name) {
+      store.names[name] = genres;
+      changed = true;
+    }
+  });
+  if (changed) cacheSet(ARTIST_GENRES_CACHE_KEY, store);
+}
+
+function readDailyGenreHistory() {
+  const raw = cacheGet(DAILY_GENRES_KEY, {});
+  const history = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return history;
+  Object.keys(raw).forEach(dateKey => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    const day = raw[dateKey];
+    if (!day || typeof day !== 'object' || Array.isArray(day)) return;
+    const genres = normalizedGenres(day.genres);
+    if (!genres.length) return;
+    history[dateKey] = {
+      genres: genres,
+      tracks: Array.isArray(day.tracks) ? day.tracks.slice(0, 3) : [],
+      source: typeof day.source === 'string' ? day.source : 'history',
+      ts: Number(day.ts) || 0
+    };
+  });
+  return history;
+}
+
+function writeDailyGenreHistory(history) {
+  const keys = Object.keys(history)
+    .filter(dateKey => /^\d{4}-\d{2}-\d{2}$/.test(dateKey))
     .sort()
     .reverse()
     .slice(0, 30);
   const pruned = {};
-  dates.forEach(dateKey => {
-    const raw = history[dateKey];
-    const dayArtists = new Map();
-    Object.keys(raw.artists || {}).forEach(artistId => {
-      const weight = Number(raw.artists[artistId]) || 0;
-      if (weight > 0) dayArtists.set(String(artistId), weight);
-    });
-    const dayGenreMap = new Map();
-    Object.keys(raw.artistGenres || {}).forEach(artistId => {
-      const genres = normalizedGenres(raw.artistGenres[artistId]);
-      if (genres.length) dayGenreMap.set(String(artistId), genres);
-    });
-    genreMap.forEach((genres, artistId) => {
-      const normalized = normalizedGenres(genres);
-      if (normalized.length) dayGenreMap.set(String(artistId), normalized);
-    });
-    const computedGenres = selectDailyTopGenres(dayArtists, dayGenreMap, limit, true);
-    const dayGenres = computedGenres.length ? computedGenres : normalizedGenres(raw.genres).slice(0, limit);
-    if (!dayGenres.length && !dayArtists.size) return;
-    pruned[dateKey] = {
-      artists: raw.artists || {},
-      artistGenres: raw.artistGenres || {},
-      events: Array.isArray(raw.events) ? raw.events : [],
-      genres: dayGenres
-    };
+  keys.forEach(dateKey => {
+    const day = history[dateKey];
+    if (day && typeof day === 'object' && !Array.isArray(day)) pruned[dateKey] = day;
   });
   cacheSet(DAILY_GENRES_KEY, pruned);
+}
 
+function listListenedEntries(recentItems, localTracks) {
+  const timeOf = value => {
+    const time = Date.parse(value || '');
+    return Number.isFinite(time) ? time : 0;
+  };
+  const entries = [];
+  const seenUris = new Set();
+  (Array.isArray(recentItems) ? recentItems : [])
+    .filter(item => item && item.track)
+    .slice()
+    .sort((a, b) => timeOf(b.played_at) - timeOf(a.played_at))
+    .forEach(item => {
+      entries.push({ track: item.track, playedAt: item.played_at || '' });
+      const uri = String(item.track.uri || '');
+      if (uri) seenUris.add(uri);
+    });
+  (Array.isArray(localTracks) ? localTracks : []).forEach(track => {
+    if (!track) return;
+    const uri = String(track.uri || '');
+    if (!uri || seenUris.has(uri)) return;
+    seenUris.add(uri);
+    entries.push({
+      track,
+      playedAt: track.playedAt ? new Date(track.playedAt).toISOString() : ''
+    });
+  });
+  entries.sort((a, b) => timeOf(b.playedAt) - timeOf(a.playedAt));
+  return entries;
+}
+
+function genresForTrack(track, genreMap, nameGenreMap) {
+  const genres = [];
+  const seen = new Set();
+  const addList = list => {
+    normalizedGenres(list).forEach(genre => {
+      if (seen.has(genre)) return;
+      seen.add(genre);
+      genres.push(genre);
+    });
+  };
+  ((track && track.artists) || []).forEach(artist => {
+    if (!artist) return;
+    if (Array.isArray(artist.genres) && artist.genres.length) addList(artist.genres);
+    let known = [];
+    if (artist.id && genreMap) known = genreMap.get(String(artist.id)) || [];
+    if (!known.length && nameGenreMap) {
+      const nameKey = normalizeSearchText(artist.name).trim();
+      if (nameKey) known = nameGenreMap.get(nameKey) || [];
+    }
+    addList(known);
+  });
+  return genres;
+}
+
+function latestListeningGenres(recentItems, localTracks, allTopArtists, shortTermArtists, genreMap, nameGenreMap, limit = 3) {
+  const entries = listListenedEntries(recentItems, localTracks);
   const selected = [];
   const seen = new Set();
-  const addGenres = list => {
-    (Array.isArray(list) ? list : []).forEach(genre => {
-      const key = String(genre || '').trim().toLowerCase();
-      if (!key || seen.has(key) || selected.length >= limit) return;
-      seen.add(key);
-      selected.push(key);
-    });
+  const addGenre = value => {
+    const genre = String(value || '').trim().toLowerCase();
+    if (!genre || seen.has(genre) || selected.length >= limit) return false;
+    seen.add(genre);
+    selected.push(genre);
+    return true;
   };
-  const todayDay = pruned[todayKey];
-  const beforeToday = selected.length;
-  addGenres(todayDay ? todayDay.genres : []);
-  const todayCount = selected.length - beforeToday;
-  Object.keys(pruned).sort().reverse().forEach(dateKey => {
-    if (dateKey !== todayKey) addGenres(pruned[dateKey].genres);
-  });
-  if (selected.length) {
-    const latestWithGenres = dates.find(dateKey => pruned[dateKey] && pruned[dateKey].genres && pruned[dateKey].genres.length) || '';
-    return {
-      genres: selected,
-      date: todayCount ? todayKey : latestWithGenres,
-      isToday: todayCount > 0,
-      todayCount
-    };
-  }
 
-  const fallbackWeights = new Map();
-  const addFallback = (artists, base) => {
-    const list = (Array.isArray(artists) ? artists : []).filter(artist => artist && artist.id).slice(0, 20);
-    list.forEach((artist, index) => {
-      const id = String(artist.id);
-      const weight = base * (1 + (list.length - index) / Math.max(1, list.length));
-      fallbackWeights.set(id, (fallbackWeights.get(id) || 0) + weight);
-    });
+  const latestEntries = entries.slice(0, limit);
+  const latestGenres = latestEntries.map(entry => genresForTrack(entry.track, genreMap, nameGenreMap));
+  let fromLatest = 0;
+  latestGenres.forEach(genres => {
+    if (!genres.length) return;
+    const pick = genres.find(genre => !seen.has(genre)) || genres[0];
+    if (addGenre(pick)) fromLatest += 1;
+  });
+  latestGenres.forEach(genres => genres.forEach(addGenre));
+
+  const previousHistory = readDailyGenreHistory();
+  entries.slice(limit).forEach(entry => {
+    genresForTrack(entry.track, genreMap, nameGenreMap).forEach(addGenre);
+  });
+  const beforeHistory = selected.length;
+  Object.keys(previousHistory).sort().reverse().forEach(dateKey => {
+    (previousHistory[dateKey].genres || []).forEach(addGenre);
+  });
+  const historyUsed = selected.length > beforeHistory;
+
+  const beforeTaste = selected.length;
+  [...(allTopArtists || []), ...(shortTermArtists || [])].forEach(artist => {
+    normalizedGenres(artist && artist.genres).forEach(addGenre);
+  });
+  const tasteUsed = selected.length > beforeTaste;
+
+  const beforeDefault = selected.length;
+  FALLBACK_DISCOVERY_GENRES.forEach(addGenre);
+  const defaultUsed = selected.length > beforeDefault;
+
+  const source = fromLatest
+    ? 'latest'
+    : (historyUsed ? 'history' : (tasteUsed ? 'taste' : (defaultUsed ? 'default' : 'taste')));
+  const tracks = latestEntries.map(entry => ({
+    uri: entry.track.uri || '',
+    name: entry.track.name || '',
+    artists: (entry.track.artists || []).map(artist => artist && artist.name).filter(Boolean),
+    playedAt: entry.playedAt || ''
+  }));
+  const todayKey = localDateKey(new Date());
+  previousHistory[todayKey] = {
+    genres: selected.slice(0, limit),
+    tracks: tracks,
+    source: source,
+    ts: Date.now()
   };
-  addFallback(shortTermArtists, 1);
-  addFallback(allTopArtists, 0.5);
+  writeDailyGenreHistory(previousHistory);
   return {
-    genres: selectDailyTopGenres(fallbackWeights, genreMap, limit, true),
-    date: '',
-    isToday: false,
-    todayCount: 0
+    genres: selected.slice(0, limit),
+    source: source,
+    tracks: tracks,
+    isToday: true,
+    todayCount: fromLatest
   };
 }
 
@@ -3593,6 +3641,29 @@ async function searchGenreAlbumDiscovery(genres, market, profile, limit = 18) {
   }).slice(0, limit);
 }
 
+function readHomeRecoCache() {
+  const cached = cacheGet(HOME_RECO_CACHE_KEY, null);
+  if (!cached || typeof cached !== 'object' || Array.isArray(cached)) return null;
+  return cached;
+}
+
+function writeHomeRecoCache(payload) {
+  if (!payload) return;
+  const tracks = Array.isArray(payload.tracks) ? payload.tracks.slice(0, 12) : [];
+  const albums = Array.isArray(payload.albums) ? payload.albums.slice(0, 10) : [];
+  const artists = Array.isArray(payload.artists) ? payload.artists.slice(0, 10) : [];
+  if (!tracks.length && !albums.length && !artists.length) return;
+  cacheSet(HOME_RECO_CACHE_KEY, {
+    ts: Date.now(),
+    dateKey: localDateKey(new Date()),
+    genres: Array.isArray(payload.genres) ? payload.genres.slice(0, 3) : [],
+    source: payload.source || 'latest',
+    tracks: tracks,
+    albums: albums,
+    artists: artists
+  });
+}
+
 function renderHomeRecommendations(body, result) {
   body.innerHTML = '';
   let rendered = false;
@@ -3733,8 +3804,9 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   const allTopArtists = (Array.isArray(topArtists) ? topArtists : []).filter(artist => artist && artist.id);
   const market = (currentUser && currentUser.country) || 'US';
 
-  showHomeMessage(body, 'Buscando música nueva según los géneros que más escuchaste…');
-  if (offline) {
+  const localRecentTracks = getRecentTracks();
+  showHomeMessage(body, 'Buscando música nueva según tus últimas canciones…');
+  if (offline && !recentItems.length && !allTopArtists.length && !shortTermArtists.length && !localRecentTracks.length) {
     showHomeMessage(body, 'Necesitas conexión con Spotify para descubrir música nueva.');
     return;
   }
@@ -3743,9 +3815,23 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   allTopArtists.forEach(artist => addKnownRecoArtist(artist, profile));
   shortTermArtists.forEach(artist => addKnownRecoArtist(artist, profile));
   const genreMap = new Map();
+  const nameGenreMap = new Map();
+  const artistGenreCache = readArtistGenreCache();
+  Object.keys(artistGenreCache.names).forEach(nameKey => {
+    const genres = normalizedGenres(artistGenreCache.names[nameKey]);
+    if (genres.length) nameGenreMap.set(nameKey, genres);
+  });
+  const learnedGenres = new Map();
   const rememberGenres = artist => {
-    if (!artist || !artist.id || genreMap.has(String(artist.id))) return;
-    if (Array.isArray(artist.genres)) genreMap.set(String(artist.id), artist.genres);
+    if (!artist || !artist.id) return;
+    const id = String(artist.id);
+    const name = normalizeSearchText(artist.name).trim();
+    let genres = normalizedGenres(artist.genres);
+    if (!genres.length) genres = cachedArtistGenres(artist, artistGenreCache);
+    if (!genres.length) return;
+    if (!genreMap.has(id) || !genreMap.get(id).length) genreMap.set(id, genres);
+    if (name && !nameGenreMap.has(name)) nameGenreMap.set(name, genres);
+    if (!learnedGenres.has(id)) learnedGenres.set(id, { id: id, name: artist.name || '', genres: genres });
   };
   allTopArtists.forEach(rememberGenres);
   shortTermArtists.forEach(rememberGenres);
@@ -3753,11 +3839,15 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
     const artists = item && item.track && Array.isArray(item.track.artists) ? item.track.artists : [];
     artists.forEach(rememberGenres);
   });
+  localRecentTracks.forEach(track => {
+    const artists = track && Array.isArray(track.artists) ? track.artists : [];
+    artists.forEach(rememberGenres);
+  });
 
   const missingArtistIds = [];
   const seenMissing = new Set();
-  recentItems.forEach(item => {
-    const artists = item && item.track && Array.isArray(item.track.artists) ? item.track.artists : [];
+  const collectMissingArtists = track => {
+    const artists = track && Array.isArray(track.artists) ? track.artists : [];
     artists.forEach(artist => {
       if (!artist || !artist.id) return;
       const id = String(artist.id);
@@ -3765,7 +3855,8 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
       seenMissing.add(id);
       missingArtistIds.push(id);
     });
-  });
+  };
+  listListenedEntries(recentItems, localRecentTracks).forEach(entry => collectMissingArtists(entry.track));
   if (missingArtistIds.length && token === homeViewToken && body.isConnected) {
     const requested = missingArtistIds.slice(0, 50);
     const data = await settleWithin(
@@ -3775,18 +3866,23 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
     );
     ((data && data.artists) || []).forEach(artist => {
       if (!artist || !artist.id) return;
-      genreMap.set(String(artist.id), Array.isArray(artist.genres) ? artist.genres : []);
+      rememberGenres(artist);
       addKnownRecoArtist(artist, profile);
     });
   }
   if (token !== homeViewToken || !body.isConnected) return;
+  saveArtistGenreCache(Array.from(learnedGenres.values()));
 
-  const dailyProfile = dailyTasteGenres(allTopArtists, shortTermArtists, recentItems, genreMap, 3);
-  const genres = dailyProfile.genres || [];
-  if (!genres.length) {
-    showHomeMessage(body, 'No hay suficientes datos de escucha reciente para armar tus géneros de hoy. Escucha algunas canciones y vuelve a intentarlo.');
-    return;
-  }
+  const dailyProfile = latestListeningGenres(
+    recentItems,
+    localRecentTracks,
+    allTopArtists,
+    shortTermArtists,
+    genreMap,
+    nameGenreMap,
+    3
+  );
+  const genres = dailyProfile.genres.length ? dailyProfile.genres : FALLBACK_DISCOVERY_GENRES.slice(0, 3);
 
   const buckets = await settleWithin(
     searchDailyGenreDiscovery(genres, market, profile),
@@ -3795,35 +3891,72 @@ async function fillHomeRecommendations(body, topArtists, topTracks, token, optio
   );
   if (token !== homeViewToken || !body.isConnected) return;
 
-  const tracks = pickDiscoveryBuckets(buckets, 'tracks', 12).filter(track =>
+  let tracks = pickDiscoveryBuckets(buckets, 'tracks', 12).filter(track =>
     !isKnownRecoTrack(track, profile)
     && !hasKnownRecoArtist(track.artists, profile)
     && !(track.album && (isLiveAlbum(track.album) || isKnownRecoAlbum(track.album, profile)))
   ).slice(0, 12);
-  const albums = pickDiscoveryBuckets(buckets, 'albums', 10).filter(album =>
+  let albums = pickDiscoveryBuckets(buckets, 'albums', 10).filter(album =>
     !isLiveAlbum(album)
     && !isKnownRecoAlbum(album, profile)
     && !hasKnownRecoArtist(album.artists, profile)
   ).slice(0, 10);
-  const artists = pickDiscoveryBuckets(buckets, 'artists', 10).filter(artist =>
+  let artists = pickDiscoveryBuckets(buckets, 'artists', 10).filter(artist =>
     !isKnownRecoArtist(artist, profile)
   ).slice(0, 10);
+  let usingSaved = false;
+  let saved = null;
   if (!tracks.length && !albums.length && !artists.length) {
-    showHomeMessage(body, 'No encontramos música nueva para tus géneros de hoy. Vuelve a intentarlo más tarde.');
+    saved = readHomeRecoCache();
+    if (saved) {
+      const savedTracks = (Array.isArray(saved.tracks) ? saved.tracks : []).filter(track =>
+        track && !isKnownRecoTrack(track, profile)
+        && !hasKnownRecoArtist(track.artists, profile)
+        && !(track.album && (isLiveAlbum(track.album) || isKnownRecoAlbum(track.album, profile)))
+      ).slice(0, 12);
+      const savedAlbums = (Array.isArray(saved.albums) ? saved.albums : []).filter(album =>
+        album && !isLiveAlbum(album)
+        && !isKnownRecoAlbum(album, profile)
+        && !hasKnownRecoArtist(album.artists, profile)
+      ).slice(0, 10);
+      const savedArtists = (Array.isArray(saved.artists) ? saved.artists : []).filter(artist =>
+        artist && !isKnownRecoArtist(artist, profile)
+      ).slice(0, 10);
+      if (savedTracks.length || savedAlbums.length || savedArtists.length) {
+        tracks = savedTracks;
+        albums = savedAlbums;
+        artists = savedArtists;
+        usingSaved = true;
+      }
+    }
+  }
+  if (!tracks.length && !albums.length && !artists.length) {
+    showHomeMessage(body, 'No encontramos música nueva para ti en este momento. Vuelve a intentarlo más tarde.');
     return;
   }
 
-  const genreLabel = genres.join(', ');
-  const genreNote = (dailyProfile.isToday && dailyProfile.todayCount >= genres.length
-    ? 'Géneros de hoy: '
-    : 'Tus géneros más escuchados: ') + genreLabel;
+  const noteGenres = usingSaved && Array.isArray(saved.genres) && saved.genres.length ? saved.genres : genres;
+  const noteSource = usingSaved ? saved.source : dailyProfile.source;
+  const genreLabel = noteGenres.join(', ');
+  const genreNote = (noteSource === 'latest'
+    ? 'Últimas 3 canciones: '
+    : 'Géneros para ti: ') + genreLabel;
+  if (!usingSaved) {
+    writeHomeRecoCache({
+      genres: genres,
+      source: dailyProfile.source,
+      tracks: tracks,
+      albums: albums,
+      artists: artists
+    });
+  }
   renderHomeRecommendations(body, {
     tracks,
-    trackNote: 'Canciones nuevas · ' + genreNote,
+    trackNote: 'Canciones' + (usingSaved ? ' guardadas' : ' nuevas') + ' · ' + genreNote,
     albums,
-    albumNote: 'Álbumes nuevos · ' + genreNote,
+    albumNote: 'Álbumes' + (usingSaved ? ' guardados' : ' nuevos') + ' · ' + genreNote,
     artists,
-    artistNote: 'Artistas nuevos · ' + genreNote
+    artistNote: 'Artistas' + (usingSaved ? ' guardados' : ' nuevos') + ' · ' + genreNote
   });
 }
 
@@ -3912,9 +4045,7 @@ async function loadHome() {
   let shortTermArtists = results[3].status === 'fulfilled' && results[3].value ? results[3].value.items || [] : [];
 
   const parsedCache = cacheGet(HOME_CACHE_KEY, null);
-  const previousCache = parsedCache && parsedCache.ts && Date.now() - parsedCache.ts < HOME_CACHE_TTL
-    ? parsedCache
-    : null;
+  const previousCache = parsedCache && parsedCache.ts ? parsedCache : null;
   const gotFreshData = topArtists.length || topTracks.length || recentItems.length || shortTermArtists.length;
   let usingCache = false;
 
