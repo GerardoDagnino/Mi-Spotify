@@ -3783,7 +3783,7 @@ async function searchDailyGenreDiscovery(genres, market, profile) {
   const list = (Array.isArray(genres) ? genres : []).slice(0, 3);
   const buckets = list.map(() => ({ artists: [], tracks: [], albums: [] }));
   if (!list.length) return buckets;
-  const suffix = '&type=artist,track,album&limit=20&market=' + encodeURIComponent(market);
+  const suffix = '&type=artist,track,album&limit=10&market=' + encodeURIComponent(market);
   let quotaBlocked = false;
   await Promise.all(list.map(async (genre, index) => {
     const bucket = buckets[index];
