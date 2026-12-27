@@ -57,6 +57,9 @@ const LIKED_SONGS_ID = '__liked__';
 const LIKED_SONGS_NAME = 'Canciones que te gustan';
 const LIKED_TRACKS_CACHE_KEY = 'spotify_liked_tracks';
 const DAILY_GENRES_KEY = 'spotify_daily_genres';
+const ARTIST_ALBUMS_CACHE_PREFIX = 'spotify_artist_albums_';
+const ARTIST_ALBUMS_CACHE_TTL = 12 * 60 * 60 * 1000;
+const ALBUM_TRACKS_CACHE_TTL = 24 * 60 * 60 * 1000;
 
 function isOwnerBrowser() {
   if (localStorage.getItem(OWNER_KEY) === OWNER_EMAIL) return true;
@@ -203,6 +206,14 @@ function retryAfterMs(response) {
 
 function isTransientStatus(status) {
   return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+function isQuotaError(error) {
+  return !!(error && (error.reason === 'QUOTA_EXCEEDED' || /quota/i.test(String(error.message || ''))));
+}
+
+function isRateLimitError(error) {
+  return !!(error && (error.status === 429 || isQuotaError(error) || /429|too many requests|rate limit/i.test(String(error.message || ''))));
 }
 
 function setDirectApiBlocked(blocked) {
@@ -1143,25 +1154,34 @@ function isJsonResponse(response) {
 async function parseApiResponse(response, path) {
   if (response.status === 204) return null;
   const text = await response.text();
+  let parsed = null;
+  let parsedOk = false;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+      parsedOk = true;
+    } catch (error) {}
+  }
   if (!response.ok) {
     let detail = response.status + ' ' + response.statusText;
-    try {
-      const body = JSON.parse(text);
-      if (body.error && body.error.message) detail = body.error.message;
-    } catch (error) {}
+    let reason = '';
+    if (parsedOk && parsed && parsed.error && parsed.error.message) detail = parsed.error.message;
+    if (parsedOk && parsed && parsed.error && parsed.error.reason) reason = String(parsed.error.reason);
     const apiError = new Error(detail + ' (' + path + ')');
     apiError.status = response.status;
+    apiError.reason = reason;
+    apiError.retryAfterMs = retryAfterMs(response);
+    if (reason === 'QUOTA_EXCEEDED') {
+      apiError.message = 'Spotify agotó temporalmente la cuota de la API (' + detail + ') (' + path + ')';
+    }
     throw apiError;
   }
   if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    if (!isJsonResponse(response)) {
-      throw new Error('La red devolvió una página de bloqueo en lugar de datos de Spotify (HTTP ' + response.status + ').');
-    }
-    return text;
+  if (parsedOk) return parsed;
+  if (!isJsonResponse(response)) {
+    throw new Error('La red devolvió una página de bloqueo en lugar de datos de Spotify (HTTP ' + response.status + ').');
   }
+  return text;
 }
 
 async function api(path, options = {}) {
@@ -1794,71 +1814,130 @@ async function loadTracks(playlist) {
   }
 }
 
+function readAlbumTracksCache(albumId) {
+  const raw = cacheGet('spotify_album_' + albumId, null);
+  if (Array.isArray(raw)) return { ts: 0, rows: raw };
+  if (raw && Array.isArray(raw.rows)) return { ts: Number(raw.ts) || 0, rows: raw.rows };
+  return { ts: 0, rows: [] };
+}
+
+function writeAlbumTracksCache(albumId, rows) {
+  if (!albumId || !Array.isArray(rows) || !rows.length) return;
+  cacheSet('spotify_album_' + albumId, { ts: Date.now(), rows: rows });
+}
+
+function normalizeTrackArtists(value, fallbackName) {
+  const list = Array.isArray(value) ? value : (value ? [value] : []);
+  const artists = list.map(item => (typeof item === 'string' ? { name: item } : { name: item && item.name || '' }))
+    .filter(item => item.name);
+  if (!artists.length && fallbackName) artists.push({ name: fallbackName });
+  return artists;
+}
+
+async function fetchAlbumTracksFallback(album) {
+  const response = await fetchWithTimeout(getProxyUrl() + '/album-tracks?id=' + encodeURIComponent(album.id), {}, 10000);
+  if (!response.ok) throw new Error('El respaldo del álbum respondió HTTP ' + response.status);
+  const data = await response.json();
+  const albumInfo = data && data.album ? data.album : {};
+  const images = Array.isArray(albumInfo.images) && albumInfo.images.length
+    ? albumInfo.images
+    : (Array.isArray(album.images) ? album.images : []);
+  const rows = (Array.isArray(data && data.tracks) ? data.tracks : [])
+    .filter(track => track && /^spotify:track:/.test(track.uri || ''))
+    .map(track => ({
+      uri: track.uri,
+      name: track.name || 'Sin título',
+      duration_ms: Number(track.duration_ms) || 0,
+      popularity: 0,
+      artists: normalizeTrackArtists(track.artists || track.artist, albumInfo.artist || ''),
+      album: {
+        id: albumInfo.id || album.id,
+        name: albumInfo.name || album.name || 'Álbum',
+        images: images
+      }
+    }));
+  return {
+    rows: rows,
+    album: {
+      ...album,
+      id: albumInfo.id || album.id,
+      name: album.name || albumInfo.name || 'Álbum',
+      images: images
+    }
+  };
+}
+
 async function loadAllAlbumItems(album, container) {
   const all = [];
   let offset = 0;
   let total = 0;
   while (true) {
-    let data = null;
-    let lastError = null;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      try {
-        data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=50&offset=' + offset, { attempts: 2, bypassCache: true });
-        lastError = null;
-        break;
-      } catch (error) {
-        lastError = error;
-        const message = String(error && error.message || '');
-        if (/429|too many requests|rate limit/i.test(message)) {
-          const waitMs = Math.min(1500 * Math.pow(2, attempt), 10000);
-          container.textContent = 'Spotify está limitando solicitudes… reintentando (' + (attempt + 1) + '/5). ' + all.length + '/' + (total || '?');
-          await sleep(waitMs);
-          continue;
-        }
-        throw error;
-      }
-    }
-    if (!data) throw lastError || new Error('No se pudo cargar el álbum.');
-    const rows = data.items || [];
-    total = data.total || total || all.length;
+    const data = await api('/v1/albums/' + encodeURIComponent(album.id) + '/tracks?limit=50&offset=' + offset, { attempts: 2 });
+    const rows = data && data.items || [];
+    total = data && data.total || total || all.length;
     all.push(...rows);
     container.textContent = 'Cargando álbum… ' + all.length + '/' + total;
-    if (!data.next || rows.length < 50) break;
+    if (!data || !data.next || rows.length < 50) break;
     offset += rows.length;
-    await sleep(350);
+    await sleep(250);
   }
   return all;
 }
 
-async function loadAlbum(album) {
+async function loadAlbum(album, options = {}) {
   if (!album || !album.id) return;
   artistViewToken += 1;
   homeViewToken += 1;
   setHomeActive(false);
-  currentContext = album.uri;
-  document.getElementById('playlist-title').textContent = album.name + ' · Álbum';
+  currentContext = album.uri || ('spotify:album:' + album.id);
+  document.getElementById('playlist-title').textContent = (album.name || 'Álbum') + ' · Álbum';
   const container = document.getElementById('tracks');
-  const cacheKey = 'spotify_album_' + album.id;
-  const cached = cacheGet(cacheKey, []);
-  if (cached.length) {
-    renderAlbumTracks(cached, container, album, 'Mostrando copia guardada mientras se actualiza.');
+  const cached = readAlbumTracksCache(album.id);
+  const freshCache = cached.rows.length && !options.force && Date.now() - cached.ts < ALBUM_TRACKS_CACHE_TTL;
+  if (cached.rows.length) {
+    renderAlbumTracks(cached.rows, container, album, freshCache ? '' : 'Mostrando copia guardada mientras se actualiza.');
+    if (freshCache) return;
   } else {
     container.textContent = 'Cargando álbum…';
   }
+
   let rows = [];
+  let lastError = null;
+  let loadedEmptyFromApi = false;
   try {
     rows = await loadAllAlbumItems(album, container);
-    if (rows.length) cacheSet(cacheKey, rows);
-    renderAlbumTracks(rows, container, album);
-  } catch (error) {
-    const fallback = rows.length ? rows : cached;
-    if (fallback.length) {
-      renderAlbumTracks(fallback, container, album, 'No se pudo actualizar el álbum (' + error.message + '). Mostrando copia guardada.');
+    if (rows.length) {
+      writeAlbumTracksCache(album.id, rows);
+      renderAlbumTracks(rows, container, album);
       return;
     }
-    container.innerHTML = '';
-    showRetryNotice(container, 'No se pudo cargar el álbum: ' + error.message, () => loadAlbum(album));
+    loadedEmptyFromApi = true;
+  } catch (error) {
+    lastError = error;
   }
+
+  try {
+    const fallback = await fetchAlbumTracksFallback(album);
+    if (fallback.rows.length) {
+      writeAlbumTracksCache(album.id, fallback.rows);
+      renderAlbumTracks(fallback.rows, container, fallback.album);
+      return;
+    }
+  } catch (error) {
+    if (!lastError) lastError = error;
+  }
+
+  if (cached.rows.length) {
+    renderAlbumTracks(cached.rows, container, album, 'No se pudo actualizar el álbum (' + ((lastError && lastError.message) || 'sin conexión') + '). Mostrando copia guardada.');
+    return;
+  }
+  if (loadedEmptyFromApi) {
+    container.innerHTML = '';
+    container.textContent = 'Este álbum no tiene canciones disponibles.';
+    return;
+  }
+  container.innerHTML = '';
+  showRetryNotice(container, 'No se pudo cargar el álbum: ' + ((lastError && lastError.message) || 'sin respuesta'), () => loadAlbum(album, { force: true }));
 }
 
 function renderAlbumTracks(rows, container, album, retryMessage = '') {
@@ -1911,6 +1990,30 @@ function pickImage(images, minimum = 300) {
   return (sized || list[0]).url;
 }
 
+function setImageSource(img, src, fallback = NO_IMAGE_PLACEHOLDER) {
+  img.onerror = null;
+  const applyFallback = () => {
+    if (fallback) {
+      img.onerror = null;
+      img.hidden = false;
+      img.src = fallback;
+    } else {
+      img.hidden = true;
+      img.removeAttribute('src');
+    }
+  };
+  if (!src) {
+    applyFallback();
+    return;
+  }
+  img.hidden = false;
+  img.onerror = () => {
+    img.onerror = null;
+    applyFallback();
+  };
+  img.src = src;
+}
+
 function isLiveAlbum(album) {
   return /\b(live|en vivo|ao vivo|unplugged|acustico|acústico|en directo|concert)\b/i.test(album && album.name || '');
 }
@@ -1940,7 +2043,7 @@ function createArtistHero(artist, topTracks) {
   art.className = 'artist-hero-art';
   art.alt = artist.name || 'Artista';
   const image = pickImage(artist.images, 300);
-  if (image) art.src = image; else art.hidden = true;
+  setImageSource(art, image, '');
   artWrap.appendChild(art);
 
   const info = document.createElement('div');
@@ -2035,7 +2138,7 @@ function createArtistTrackCard(track, topUris, index) {
   const art = document.createElement('img');
   const image = pickImage((track.album && track.album.images) || [], 160) || NO_IMAGE_PLACEHOLDER;
   art.alt = '';
-  art.src = image;
+  setImageSource(art, image);
   play.appendChild(art);
   play.addEventListener('click', () => playUris(topUris, false, index));
 
@@ -2101,7 +2204,7 @@ function createAlbumCard(album) {
   const art = document.createElement('img');
   const image = pickImage(album.images, 300);
   art.alt = '';
-  if (image) art.src = image; else art.hidden = true;
+  setImageSource(art, image);
   const name = document.createElement('strong');
   name.textContent = album.name || 'Álbum';
   const meta = document.createElement('span');
@@ -2230,7 +2333,7 @@ function createHomeTrackCard(track, uris, index) {
   const image = pickImage((track.album && track.album.images) || [], 160) || NO_IMAGE_PLACEHOLDER;
   const art = document.createElement('img');
   art.alt = '';
-  art.src = image;
+  setImageSource(art, image);
   play.appendChild(art);
   const mark = document.createElement('span');
   mark.className = 'home-track-mark';
@@ -2379,14 +2482,42 @@ async function enrichEmbedTracks(tracks, market) {
     });
     return tracks.map(track => {
       const id = String(track.uri || '').split(':')[2];
-      return byId.get(id) || track;
+      const enriched = byId.get(id);
+      if (!enriched) return track;
+      if (!enriched.album) return { ...enriched, album: track.album || null };
+      if ((!Array.isArray(enriched.album.images) || !enriched.album.images.length) && track.album && track.album.images && track.album.images.length) {
+        return { ...enriched, album: { ...enriched.album, images: track.album.images } };
+      }
+      return enriched;
     });
   } catch (error) {
     return tracks;
   }
 }
 
+const artistEmbedImagesCache = new Map();
 const artistEmbedTracksCache = new Map();
+
+function rememberEmbedArtistImages(artistId, images) {
+  if (!artistId || !Array.isArray(images)) return;
+  const valid = images
+    .filter(image => image && image.url)
+    .map(image => ({
+      url: image.url,
+      width: Number(image.width) || Number(image.maxWidth) || 0,
+      height: Number(image.height) || Number(image.maxHeight) || 0
+    }));
+  if (valid.length) artistEmbedImagesCache.set(artistId, valid);
+}
+
+function applyEmbedArtistImages(artist) {
+  if (!artist || !artist.id) return false;
+  if (Array.isArray(artist.images) && artist.images.some(image => image && image.url)) return false;
+  const images = artistEmbedImagesCache.get(artist.id);
+  if (!images || !images.length) return false;
+  artist.images = images;
+  return true;
+}
 
 function loadEmbedArtistTracks(artist, market) {
   if (!artist || !artist.id) return Promise.resolve([]);
@@ -2397,15 +2528,19 @@ function loadEmbedArtistTracks(artist, market) {
       const response = await fetchWithTimeout(getProxyUrl() + '/artist-top?id=' + encodeURIComponent(artist.id), {}, 12000);
       if (!response.ok) throw new Error('Embed HTTP ' + response.status);
       const data = await response.json();
+      rememberEmbedArtistImages(artist.id, data && data.images);
       const items = data && Array.isArray(data.tracks) ? data.tracks : [];
-      const tracks = items.filter(item => item && /^spotify:track:/.test(item.uri || '')).map(item => ({
-        uri: item.uri,
-        name: item.name || 'Sin título',
-        duration_ms: Number(item.duration_ms) || 0,
-        popularity: 0,
-        artists: [{ name: item.artist || artist.name || '' }],
-        album: null
-      }));
+      const tracks = items.filter(item => item && /^spotify:track:/.test(item.uri || '')).map(item => {
+        const image = item.image || (Array.isArray(item.images) && item.images[0] && item.images[0].url) || '';
+        return {
+          uri: item.uri,
+          name: item.name || 'Sin título',
+          duration_ms: Number(item.duration_ms) || 0,
+          popularity: 0,
+          artists: [{ name: item.artist || artist.name || '' }],
+          album: { name: '', images: image ? [{ url: image, width: 300, height: 300 }] : [] }
+        };
+      });
       if (!tracks.length) return [];
       return tracks;
     })().catch(() => {
@@ -2532,6 +2667,28 @@ async function fetchArtistAlbumPages(artist, market, groups, max, albums, seen) 
   }
 }
 
+async function fetchArtistDiscographyFallback(artist) {
+  const name = String(artist && artist.name || '').trim();
+  if (!name) return [];
+  const response = await fetchWithTimeout(getProxyUrl() + '/artist-discography?name=' + encodeURIComponent(name) + '&limit=12', {}, 8000);
+  if (!response.ok) throw new Error('El respaldo de discografía respondió HTTP ' + response.status);
+  const data = await response.json();
+  const list = data && Array.isArray(data.albums) ? data.albums : [];
+  return list
+    .filter(album => album && album.id && album.name)
+    .map(album => ({
+      id: album.id,
+      name: album.name,
+      uri: album.uri || ('spotify:album:' + album.id),
+      album_type: album.album_type || 'album',
+      release_date: album.release_date || '',
+      total_tracks: Number(album.total_tracks) || 0,
+      images: Array.isArray(album.images) ? album.images : [],
+      artists: Array.isArray(album.artists) && album.artists.length ? album.artists : [{ name: name }],
+      source: album.source || 'fallback'
+    }));
+}
+
 async function fetchArtistAlbums(artist, market) {
   const albums = [];
   const seen = new Set();
@@ -2542,19 +2699,26 @@ async function fetchArtistAlbums(artist, market) {
       albums.push(album);
     });
   };
-  let rateLimited = false;
+  let apiError = null;
+  let apiUnavailable = false;
   try {
-    const data = await api(
+    const data = await settleWithin(api(
       '/v1/artists/' + encodeURIComponent(artist.id) + '/albums?include_groups=album,single&limit=10&market=' + encodeURIComponent(market),
       { attempts: 1 }
-    );
-    addAlbums(data && data.items);
+    ), 4000, null);
+    if (data) addAlbums(data.items);
+    else apiUnavailable = true;
   } catch (error) {
-    rateLimited = !!(error && error.status === 429);
+    apiError = error;
   }
-  if (!albums.length && !rateLimited) {
+  if (!albums.length && !apiUnavailable && !isQuotaError(apiError)) {
     try {
       addAlbums(await searchArtistAlbums(artist, market, 10));
+    } catch (error) {}
+  }
+  if (!albums.length) {
+    try {
+      addAlbums(await fetchArtistDiscographyFallback(artist));
     } catch (error) {}
   }
   return albums.slice(0, 12);
@@ -2562,15 +2726,40 @@ async function fetchArtistAlbums(artist, market) {
 
 const artistAlbumsCache = new Map();
 
-function loadArtistAlbums(artist, market, limit = 6) {
+function readArtistAlbumsCache(artistId) {
+  const raw = cacheGet(ARTIST_ALBUMS_CACHE_PREFIX + artistId, null);
+  if (Array.isArray(raw)) return { ts: 0, albums: raw };
+  if (raw && Array.isArray(raw.albums)) return { ts: Number(raw.ts) || 0, albums: raw.albums };
+  return { ts: 0, albums: [] };
+}
+
+function writeArtistAlbumsCache(artistId, albums) {
+  if (!artistId || !Array.isArray(albums) || !albums.length) return;
+  cacheSet(ARTIST_ALBUMS_CACHE_PREFIX + artistId, { ts: Date.now(), albums: albums });
+}
+
+function loadArtistAlbums(artist, market, limit = 6, options = {}) {
   if (!artist || !artist.id) return Promise.resolve([]);
+  const stored = readArtistAlbumsCache(artist.id);
+  if (!options.force && stored.albums.length && Date.now() - stored.ts < ARTIST_ALBUMS_CACHE_TTL) {
+    return Promise.resolve(stored.albums.slice(0, limit));
+  }
   const key = artist.id + '|' + String(market || '').toUpperCase();
-  let pending = artistAlbumsCache.get(key);
+  let pending = options.force ? null : artistAlbumsCache.get(key);
   if (!pending) {
-    pending = fetchArtistAlbums(artist, market).catch(() => {
-      artistAlbumsCache.delete(key);
-      return [];
-    });
+    pending = fetchArtistAlbums(artist, market)
+      .then(albums => {
+        if (albums.length) {
+          writeArtistAlbumsCache(artist.id, albums);
+          return albums;
+        }
+        const fallback = readArtistAlbumsCache(artist.id);
+        return fallback.albums;
+      })
+      .catch(() => {
+        const fallback = readArtistAlbumsCache(artist.id);
+        return fallback.albums;
+      });
     artistAlbumsCache.set(key, pending);
     pending.then(albums => {
       if (!albums.length) artistAlbumsCache.delete(key);
@@ -3863,12 +4052,13 @@ async function loadArtistRecommendations(artist, target, options = {}) {
   const market = (currentUser && currentUser.country) || 'US';
   const desiredTracks = compact ? 10 : 15;
   const desiredAlbums = 5;
-  const tracksTask = settleWithin(loadArtistTopTracks(artist, market, desiredTracks), 5500, []);
-  const albumsTask = settleWithin(loadArtistAlbums(artist, market, desiredAlbums), 5500, []);
+  const tracksTask = settleWithin(loadArtistTopTracks(artist, market, desiredTracks), 6000, []);
+  const albumsTask = settleWithin(loadArtistAlbums(artist, market, 12), 13000, []);
 
   const topTracks = await tracksTask;
   if (!target.isConnected || token !== artistViewToken) return;
   const tracks = Array.isArray(topTracks) ? topTracks : [];
+  const gotArtistImages = applyEmbedArtistImages(artist);
   if (tracks.length) {
     const newHero = createArtistHero(artist, tracks);
     if (hero.isConnected) hero.replaceWith(newHero);
@@ -3883,6 +4073,11 @@ async function loadArtistRecommendations(artist, target, options = {}) {
     loadingTracks.replaceWith(grid);
   } else {
     loadingTracks.textContent = 'No se pudieron cargar canciones populares en este momento.';
+    if (gotArtistImages) {
+      const newHero = createArtistHero(artist, []);
+      if (hero.isConnected) hero.replaceWith(newHero);
+      hero = newHero;
+    }
   }
 
   const albumItems = await albumsTask;
@@ -3903,7 +4098,19 @@ async function loadArtistRecommendations(artist, target, options = {}) {
     albumsBody.innerHTML = '';
     albumsBody.appendChild(createAlbumGrid(recommendedAlbums, desiredAlbums));
   } else {
-    loadingAlbums.textContent = 'No se pudieron cargar álbumes en este momento.';
+    albumsBody.innerHTML = '';
+    const note = document.createElement('p');
+    note.className = 'artist-loading';
+    note.textContent = 'No se pudieron cargar álbumes en este momento.';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'small ghost';
+    retry.textContent = 'Reintentar álbumes';
+    retry.addEventListener('click', () => {
+      if (compact) loadArtistRecommendations(artist, target, { compact: true });
+      else loadArtistPage(artist);
+    });
+    albumsBody.append(note, retry);
   }
   if (liveAlbums.length) {
     const liveTitle = document.createElement('h4');
@@ -3954,7 +4161,7 @@ function createTrackRow(track, index, onPlay, actionLabel = 'Reproducir', option
   art.className = 'track-art';
   art.alt = '';
   const images = (track.album && track.album.images) || track.images || [];
-  art.src = images.length ? images[images.length - 1].url : NO_IMAGE_PLACEHOLDER;
+  setImageSource(art, images.length ? images[images.length - 1].url : NO_IMAGE_PLACEHOLDER);
 
   const overlay = document.createElement('span');
   overlay.className = 'track-play-overlay';

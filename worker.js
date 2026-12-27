@@ -63,6 +63,12 @@ async function handle(request) {
   if (request.method === 'GET' && (path === '/artist-top' || path.endsWith('/artist-top'))) {
     return handleArtistTop(url);
   }
+  if (request.method === 'GET' && (path === '/album-tracks' || path.endsWith('/album-tracks'))) {
+    return handleAlbumTracks(url);
+  }
+  if (request.method === 'GET' && (path === '/artist-discography' || path.endsWith('/artist-discography'))) {
+    return handleArtistDiscography(url);
+  }
   if (request.method === 'GET' && (path === '/artist-related' || path.endsWith('/artist-related'))) {
     return handleArtistRelated(url);
   }
@@ -104,15 +110,32 @@ async function handle(request) {
   return relay(response);
 }
 
-async function handleArtistTop(url) {
-  const id = String(url.searchParams.get('id') || '').trim();
-  if (!/^[A-Za-z0-9]+$/.test(id)) {
-    return json({ error: { message: 'ID de artista inválido.' } }, 400);
-  }
+const SPOTIFY_EMBED_KINDS = ['artist', 'album', 'track'];
 
+function isSpotifyId(value) {
+  return /^[A-Za-z0-9]{1,40}$/.test(String(value || ''));
+}
+
+function entityImages(entity) {
+  const raw = entity && entity.visualIdentity && Array.isArray(entity.visualIdentity.image)
+    ? entity.visualIdentity.image
+    : [];
+  return raw
+    .filter(item => item && item.url)
+    .map(item => ({
+      url: item.url,
+      width: Number(item.maxWidth) || Number(item.width) || 0,
+      height: Number(item.maxHeight) || Number(item.height) || 0
+    }));
+}
+
+async function fetchSpotifyEmbedEntity(kind, id) {
+  if (!SPOTIFY_EMBED_KINDS.includes(kind) || !isSpotifyId(id)) {
+    throw new Error('Identificador de Spotify inválido.');
+  }
   let response;
   try {
-    response = await fetch('https://open.spotify.com/embed/artist/' + encodeURIComponent(id), {
+    response = await fetch('https://open.spotify.com/embed/' + kind + '/' + encodeURIComponent(id), {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
         'Accept-Language': 'en-US,en;q=0.9'
@@ -120,39 +143,227 @@ async function handleArtistTop(url) {
       cf: { cacheTtl: 300, cacheEverything: true }
     });
   } catch (error) {
-    return json({ error: { message: 'No se pudo abrir el embed de Spotify: ' + error.message } }, 502);
+    throw new Error('No se pudo abrir el embed de Spotify: ' + error.message);
   }
-
   if (!response.ok) {
-    return json({ error: { message: 'Embed de Spotify respondió HTTP ' + response.status } }, response.status);
+    throw new Error('Embed de Spotify respondió HTTP ' + response.status);
   }
-
   const html = await response.text();
   const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
   if (!match) {
-    return json({ error: { message: 'El embed no trajo datos de canciones.' } }, 502);
+    throw new Error('El embed no trajo datos de Spotify.');
   }
-
   let data;
   try {
     data = JSON.parse(match[1]);
   } catch (error) {
-    return json({ error: { message: 'No se pudo leer el embed de Spotify.' } }, 502);
+    throw new Error('No se pudo leer el embed de Spotify.');
   }
-
   const entity = data && data.props && data.props.pageProps
     && data.props.pageProps.state && data.props.pageProps.state.data
     && data.props.pageProps.state.data.entity;
-  const tracks = entity && Array.isArray(entity.trackList)
-    ? entity.trackList.filter(item => item && /^spotify:track:/.test(item.uri || '')).map(item => ({
+  if (!entity) throw new Error('El embed no incluyó la ficha solicitada.');
+  return entity;
+}
+
+async function fetchSpotifyOEmbed(kind, id) {
+  if (!SPOTIFY_EMBED_KINDS.includes(kind) || !isSpotifyId(id)) return null;
+  try {
+    const target = 'https://open.spotify.com/oembed?url=' + encodeURIComponent('https://open.spotify.com/' + kind + '/' + id);
+    const response = await fetch(target, {
+      headers: { 'Accept': 'application/json' },
+      cf: { cacheTtl: 86400, cacheEverything: true }
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (!data) return null;
+    return {
+      title: typeof data.title === 'string' ? data.title.trim() : '',
+      thumbnail: typeof data.thumbnail_url === 'string' ? data.thumbnail_url : ''
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+async function handleArtistTop(url) {
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!isSpotifyId(id)) {
+    return json({ error: { message: 'ID de artista inválido.' } }, 400);
+  }
+
+  let entity;
+  try {
+    entity = await fetchSpotifyEmbedEntity('artist', id);
+  } catch (error) {
+    return json({ error: { message: error.message } }, 502);
+  }
+
+  const items = entity && Array.isArray(entity.trackList)
+    ? entity.trackList.filter(item => item && /^spotify:track:/.test(item.uri || ''))
+    : [];
+  const tracks = await Promise.all(items.map(async item => {
+    const trackId = String(item.uri || '').split(':')[2] || '';
+    const visual = await fetchSpotifyOEmbed('track', trackId);
+    return {
+      uri: item.uri,
+      name: item.title || (visual && visual.title) || 'Sin título',
+      artist: item.subtitle || entity.name || '',
+      duration_ms: Number(item.duration) || 0,
+      image: visual && visual.thumbnail || ''
+    };
+  }));
+
+  return json({
+    artist: entity.name || '',
+    images: entityImages(entity),
+    tracks
+  });
+}
+
+async function handleAlbumTracks(url) {
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!isSpotifyId(id)) {
+    return json({ error: { message: 'ID de álbum inválido.' } }, 400);
+  }
+  let entity;
+  try {
+    entity = await fetchSpotifyEmbedEntity('album', id);
+  } catch (error) {
+    return json({ error: { message: error.message } }, 502);
+  }
+  const images = entityImages(entity);
+  const name = entity.name || entity.title || 'Álbum';
+  const artist = entity.subtitle || '';
+  const items = Array.isArray(entity.trackList) ? entity.trackList : [];
+  const tracks = items
+    .filter(item => item && /^spotify:track:/.test(item.uri || ''))
+    .map(item => ({
       uri: item.uri,
       name: item.title || 'Sin título',
-      artist: item.subtitle || entity.name || '',
+      artist: item.subtitle || artist,
+      artists: [{ name: item.subtitle || artist }].filter(entry => entry.name),
       duration_ms: Number(item.duration) || 0
-    }))
-    : [];
+    }));
 
-  return json({ artist: entity && entity.name || '', tracks: tracks });
+  return json({
+    album: {
+      id: entity.id || id,
+      name: name,
+      artist: artist,
+      images: images
+    },
+    tracks: tracks
+  });
+}
+
+function escapeSparqlLiteral(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+}
+
+async function fetchWikidataAlbumRows(name, language) {
+  const safeName = escapeSparqlLiteral(name);
+  const query = 'SELECT ?album ?albumLabel ?spotify ?date WHERE { '
+    + '?artist rdfs:label "' + safeName + '"@' + language + ' . '
+    + '?album wdt:P175 ?artist ; wdt:P2205 ?spotify ; wdt:P31 ?type . '
+    + '?type wdt:P279* wd:Q482994 . '
+    + 'OPTIONAL { ?album wdt:P577 ?date . } '
+    + 'SERVICE wikibase:label { bd:serviceParam wikibase:language "en,es". } '
+    + '} LIMIT 40';
+  const target = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(query);
+  let response;
+  try {
+    response = await fetch(target, {
+      headers: {
+        'Accept': 'application/sparql-results+json',
+        'User-Agent': 'MiSpotify/1.0 (+https://github.com/GerardoDagnino/Mi-Spotify)'
+      },
+      cf: { cacheTtl: 86400, cacheEverything: true }
+    });
+  } catch (error) {
+    throw new Error('No se pudo conectar con Wikidata: ' + error.message);
+  }
+  if (!response.ok) throw new Error('Wikidata respondió HTTP ' + response.status);
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error('Respuesta inválida de Wikidata.');
+  }
+  const bindings = data && data.results && Array.isArray(data.results.bindings)
+    ? data.results.bindings
+    : [];
+  return bindings.map(row => ({
+    spotify: row.spotify && row.spotify.value || '',
+    label: row.albumLabel && row.albumLabel.value || '',
+    date: row.date && row.date.value || ''
+  }));
+}
+
+async function handleArtistDiscography(url) {
+  const name = String(url.searchParams.get('name') || '').trim();
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 12, 1), 20);
+  if (!name) return json({ error: { message: 'Falta el nombre del artista.' } }, 400);
+  if (name.length > 160) return json({ error: { message: 'Nombre de artista demasiado largo.' } }, 400);
+
+  let rows = [];
+  try {
+    rows = await fetchWikidataAlbumRows(name, 'en');
+    if (!rows.length) rows = await fetchWikidataAlbumRows(name, 'es');
+  } catch (error) {
+    return json({ error: { message: error.message || 'No se pudo consultar el catálogo de respaldo.' } }, 502);
+  }
+
+  const seen = new Set();
+  const candidates = [];
+  rows.forEach(row => {
+    const id = String(row.spotify || '').trim();
+    if (!/^[A-Za-z0-9]{22}$/.test(id) || seen.has(id)) return;
+    seen.add(id);
+    const label = /^Q\d+$/.test(String(row.label || '').trim()) ? '' : String(row.label || '').trim();
+    candidates.push({
+      id: id,
+      name: label,
+      release_date: String(row.date || '').slice(0, 10)
+    });
+  });
+  candidates.sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
+  const desired = Math.min(Math.max(limit, 1), 16);
+  const livePattern = /\b(live|en vivo|ao vivo|unplugged|acustico|acústico|en directo|concert)\b/i;
+  const liveCandidates = candidates.filter(album => livePattern.test(album.name || ''));
+  const regularCandidates = candidates.filter(album => !livePattern.test(album.name || ''));
+  const liveBoost = desired >= 4 ? liveCandidates.slice(0, 2) : [];
+  const selected = liveBoost.concat(regularCandidates.slice(0, desired + 2)).slice(0, 16);
+
+  const albums = (await Promise.all(selected.map(async album => {
+    const visual = await fetchSpotifyOEmbed('album', album.id);
+    const title = (visual && visual.title) || album.name;
+    if (!title) return null;
+    return {
+      id: album.id,
+      name: title,
+      uri: 'spotify:album:' + album.id,
+      album_type: 'album',
+      release_date: album.release_date,
+      total_tracks: 0,
+      images: visual && visual.thumbnail
+        ? [{ url: visual.thumbnail, width: 300, height: 300 }]
+        : [],
+      artists: [{ name: name }],
+      source: 'wikidata'
+    };
+  }))).filter(Boolean);
+
+  const liveAlbums = albums.filter(album => livePattern.test(album.name || ''));
+  const regularAlbums = albums.filter(album => !livePattern.test(album.name || ''));
+  const liveTake = desired >= 4 ? liveAlbums.slice(0, Math.min(2, desired)) : [];
+  const finalAlbums = regularAlbums.slice(0, Math.max(0, desired - liveTake.length)).concat(liveTake);
+  finalAlbums.sort((a, b) => String(b.release_date || '').localeCompare(String(a.release_date || '')));
+  return json({ artist: name, albums: finalAlbums, source: 'wikidata' });
 }
 
 function normalizeRelatedName(value) {
