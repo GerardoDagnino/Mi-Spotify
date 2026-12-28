@@ -497,7 +497,7 @@ async function handleYouTubeSearch(url) {
   const yt = new URL('https://www.googleapis.com/youtube/v3/search');
   yt.searchParams.set('part', 'snippet');
   yt.searchParams.set('type', 'video');
-  yt.searchParams.set('maxResults', '12');
+  yt.searchParams.set('maxResults', '30');
   yt.searchParams.set('videoEmbeddable', 'true');
   yt.searchParams.set('videoSyndicated', 'true');
   yt.searchParams.set('safeSearch', 'moderate');
@@ -524,15 +524,85 @@ async function handleYouTubeSearch(url) {
     return json({ error: { message: reason } }, response.status);
   }
 
-  const items = (data.items || []).filter(item => item && item.id && item.id.videoId).map(item => ({
-    id: { videoId: item.id.videoId },
-    snippet: {
-      title: item.snippet && item.snippet.title || 'Video',
-      channelTitle: item.snippet && item.snippet.channelTitle || '',
-      thumbnails: item.snippet && item.snippet.thumbnails || {}
+  const rawItems = (data.items || []).filter(item => item && item.id && item.id.videoId);
+  const ids = rawItems.map(item => item.id.videoId);
+  const durations = await fetchYouTubeDurations(ids, key);
+  const items = rawItems.map(item => {
+    const videoId = item.id.videoId;
+    return {
+      id: { videoId },
+      snippet: {
+        title: item.snippet && item.snippet.title || 'Video',
+        channelTitle: item.snippet && item.snippet.channelTitle || '',
+        thumbnails: item.snippet && item.snippet.thumbnails || {},
+        duration: durations[videoId] || ''
+      }
+    };
+  });
+  const channel = await fetchYouTubeChannel(query, key);
+  return json({ items, channel, quotaUnits: 102 });
+}
+
+async function fetchYouTubeDurations(ids, key) {
+  const map = {};
+  if (!ids.length) return map;
+  const url = new URL('https://www.googleapis.com/youtube/v3/videos');
+  url.searchParams.set('part', 'contentDetails');
+  url.searchParams.set('id', ids.slice(0, 50).join(','));
+  url.searchParams.set('key', key);
+  try {
+    const r = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
+    if (!r.ok) return map;
+    const data = await r.json();
+    (data.items || []).forEach(item => {
+      if (item && item.id && item.contentDetails && item.contentDetails.duration) {
+        map[item.id] = item.contentDetails.duration;
+      }
+    });
+  } catch (e) {}
+  return map;
+}
+
+async function fetchYouTubeChannel(query, key) {
+  const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+  searchUrl.searchParams.set('part', 'snippet');
+  searchUrl.searchParams.set('type', 'channel');
+  searchUrl.searchParams.set('maxResults', '1');
+  searchUrl.searchParams.set('q', query);
+  searchUrl.searchParams.set('key', key);
+  let channelId = '';
+  try {
+    const r = await fetch(searchUrl.toString(), { headers: { 'Accept': 'application/json' } });
+    if (r.ok) {
+      const data = await r.json();
+      const first = (data.items || [])[0];
+      if (first && first.id && first.id.channelId) channelId = first.id.channelId;
     }
-  }));
-  return json({ items: items });
+  } catch (e) {}
+  if (!channelId) return null;
+  const url = new URL('https://www.googleapis.com/youtube/v3/channels');
+  url.searchParams.set('part', 'snippet,statistics');
+  url.searchParams.set('id', channelId);
+  url.searchParams.set('key', key);
+  try {
+    const r = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const c = (data.items || [])[0];
+    if (!c) return null;
+    const thumbs = (c.snippet && c.snippet.thumbnails) || {};
+    const thumb = thumbs.medium || thumbs.default || {};
+    const stats = c.statistics || {};
+    return {
+      id: c.id,
+      title: (c.snippet && c.snippet.title) || '',
+      thumbnail: thumb.url || '',
+      subscribers: stats.subscriberCount || '',
+      videoCount: stats.videoCount || ''
+    };
+  } catch (e) {
+    return null;
+  }
 }
 
 // --- YouTube plan B (proxy de video cuando googlevideo está bloqueado) ---

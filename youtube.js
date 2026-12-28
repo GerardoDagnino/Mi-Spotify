@@ -1,6 +1,5 @@
 ﻿const YT_DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
 const YT_USAGE_KEY = 'mi_spotify_youtube_usage_v1';
-const YT_QUOTA_KEY = 'mi_spotify_youtube_quota_v1';
 
 function getWorkerBase() {
   try {
@@ -105,12 +104,7 @@ function getWorkerBase() {
   }
 
   function loadUsage() {
-    try {
-      const q = Number(localStorage.getItem(YT_QUOTA_KEY));
-      state.dailyQuota = Number.isFinite(q) && q >= 100 ? q : 10000;
-    } catch (e) {
-      state.dailyQuota = 10000;
-    }
+    state.dailyQuota = 10000;
     try {
       const raw = localStorage.getItem(YT_USAGE_KEY);
       const data = raw ? JSON.parse(raw) : null;
@@ -128,12 +122,12 @@ function getWorkerBase() {
     try { localStorage.setItem(YT_USAGE_KEY, JSON.stringify(state.usage)); } catch (e) {}
   }
 
-  function recordSearch() {
+  function recordSearch(units) {
     if (!state.usage || state.usage.date !== todayKey()) {
       state.usage = { date: todayKey(), searches: 0, units: 0 };
     }
     state.usage.searches += 1;
-    state.usage.units += 100;
+    state.usage.units += Number(units) || 102;
     saveUsage();
     renderUsage();
   }
@@ -157,24 +151,8 @@ function getWorkerBase() {
     const detail = $('youtube-usage-detail');
     if (detail) {
       detail.textContent = 'Unidades hoy: ' + used.toLocaleString('es-ES') + ' / ' + limit.toLocaleString('es-ES')
-        + ' · ' + state.usage.searches + ' búsquedas (100 unidades c/u)';
+        + ' · ' + state.usage.searches + ' búsquedas (102 unidades c/u)';
     }
-  }
-
-  function configUsage() {
-    const raw = prompt('Cuota diaria de YouTube Data API (unidades). Por defecto 10000:', String(state.dailyQuota));
-    if (raw === null) return;
-    const value = Number(String(raw).trim());
-    if (!Number.isFinite(value) || value < 100) return;
-    state.dailyQuota = Math.round(value);
-    try { localStorage.setItem(YT_QUOTA_KEY, String(state.dailyQuota)); } catch (e) {}
-    renderUsage();
-  }
-
-  function resetUsage() {
-    state.usage = { date: todayKey(), searches: 0, units: 0 };
-    saveUsage();
-    renderUsage();
   }
 
   function showYouTubeView() {
@@ -435,10 +413,6 @@ function getWorkerBase() {
     });
 
     if (theaterBtn) theaterBtn.addEventListener('click', toggleTheater);
-    const usageConfigBtn = $('youtube-usage-config-btn');
-    const usageResetBtn = $('youtube-usage-reset-btn');
-    if (usageConfigBtn) usageConfigBtn.addEventListener('click', configUsage);
-    if (usageResetBtn) usageResetBtn.addEventListener('click', resetUsage);
     if (diagnoseBtn) diagnoseBtn.addEventListener('click', () => {
       runDiagnostic().catch(error => {
         showDiag(buildDiagnosticText('manual-error') + '\n\nError ejecutando diagnóstico: ' + (error && error.message ? error.message : error));
@@ -519,24 +493,73 @@ function getWorkerBase() {
 
     const items = (data.items || []).filter(item => item.id && item.id.videoId);
     if (!items.length) {
+      recordSearch();
       setStatus('No se encontraron videos disponibles para reproducir aquí.');
       return;
     }
-    recordSearch();
+    recordSearch(data.quotaUnits);
     setStatus('');
-    renderResults(items);
+    renderResults(items, data.channel || null);
   }
 
-  function renderResults(items) {
+  function formatDuration(iso) {
+    const match = String(iso || '').match(/^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+    if (!match) return '';
+    const days = Number(match[1]) || 0;
+    const hours = Number(match[2]) || 0;
+    const minutes = Number(match[3]) || 0;
+    const seconds = Number(match[4]) || 0;
+    const total = days * 86400 + hours * 3600 + minutes * 60 + seconds;
+    if (!total) return '';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return (h ? h + ':' + pad(m) : String(m)) + ':' + pad(s);
+  }
+
+  function renderChannel(channel) {
+    const container = $('youtube-results');
+    if (!container || !channel || !channel.id) return;
+    const card = document.createElement('a');
+    card.className = 'youtube-channel-card';
+    card.href = 'https://www.youtube.com/channel/' + encodeURIComponent(channel.id);
+    card.target = '_blank';
+    card.rel = 'noopener noreferrer';
+    const avatar = document.createElement('img');
+    avatar.className = 'youtube-channel-avatar';
+    avatar.alt = '';
+    avatar.loading = 'lazy';
+    if (channel.thumbnail) avatar.src = channel.thumbnail;
+    const info = document.createElement('div');
+    info.className = 'youtube-channel-info';
+    const name = document.createElement('strong');
+    name.textContent = channel.title || 'Canal';
+    const sub = document.createElement('span');
+    const parts = [];
+    if (channel.subscribers) parts.push(channel.subscribers + ' suscriptores');
+    if (channel.videoCount) parts.push(channel.videoCount + ' videos');
+    sub.textContent = parts.join(' · ') || 'Canal de YouTube';
+    info.append(name, sub);
+    const arrow = document.createElement('span');
+    arrow.className = 'youtube-channel-arrow';
+    arrow.textContent = '↗';
+    card.append(avatar, info, arrow);
+    container.appendChild(card);
+  }
+
+  function renderResults(items, channel) {
     const container = $('youtube-results');
     if (!container) return;
     container.innerHTML = '';
+    renderChannel(channel);
     items.forEach(item => {
       const videoId = item.id.videoId;
       const title = item.snippet && item.snippet.title ? item.snippet.title : 'Video';
-      const channel = item.snippet && item.snippet.channelTitle ? item.snippet.channelTitle : '';
+      const channelName = item.snippet && item.snippet.channelTitle ? item.snippet.channelTitle : '';
       const thumb = item.snippet && item.snippet.thumbnails && (item.snippet.thumbnails.medium || item.snippet.thumbnails.default);
       const thumbUrl = thumb ? thumb.url : '';
+      const duration = formatDuration(item.snippet && item.snippet.duration);
 
       const card = document.createElement('button');
       card.type = 'button';
@@ -544,23 +567,32 @@ function getWorkerBase() {
       card.dataset.videoId = videoId;
       card.title = 'Reproducir: ' + title;
 
+      const thumbWrap = document.createElement('span');
+      thumbWrap.className = 'youtube-thumb-wrap';
       const img = document.createElement('img');
       img.className = 'youtube-thumb';
       img.alt = '';
       img.loading = 'lazy';
       if (thumbUrl) img.src = thumbUrl;
+      thumbWrap.appendChild(img);
+      if (duration) {
+        const badge = document.createElement('span');
+        badge.className = 'youtube-duration';
+        badge.textContent = duration;
+        thumbWrap.appendChild(badge);
+      }
 
       const meta = document.createElement('div');
       meta.className = 'youtube-meta';
       const name = document.createElement('strong');
       name.textContent = title;
       const sub = document.createElement('span');
-      sub.textContent = channel;
+      sub.textContent = channelName;
       meta.append(name, sub);
 
-      card.append(img, meta);
+      card.append(thumbWrap, meta);
       card.addEventListener('click', () => {
-        playVideo(videoId, title, channel);
+        playVideo(videoId, title, channelName);
       });
       container.appendChild(card);
     });
