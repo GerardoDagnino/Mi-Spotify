@@ -497,7 +497,7 @@ async function handleYouTubeSearch(url) {
   const yt = new URL('https://www.googleapis.com/youtube/v3/search');
   yt.searchParams.set('part', 'snippet');
   yt.searchParams.set('type', 'video');
-  yt.searchParams.set('maxResults', '30');
+  yt.searchParams.set('maxResults', '50');
   yt.searchParams.set('videoEmbeddable', 'true');
   yt.searchParams.set('videoSyndicated', 'true');
   yt.searchParams.set('safeSearch', 'moderate');
