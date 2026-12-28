@@ -1140,10 +1140,36 @@ async function handleAIChat(request) {
       answer = message.content.map(part => (part && typeof part.text === 'string') ? part.text : '').join('');
     }
     answer = answer.trim();
-    return json({ ok: true, model: model.id, answer: answer || 'Sin respuesta.' });
+    const usage = (data && data.usage) || {};
+    const rate = {
+      limitTokens: groqHeaderNumber(r, 'x-ratelimit-limit-tokens'),
+      remainingTokens: groqHeaderNumber(r, 'x-ratelimit-remaining-tokens'),
+      resetTokens: r.headers.get('x-ratelimit-reset-tokens') || '',
+      limitRequests: groqHeaderNumber(r, 'x-ratelimit-limit-requests'),
+      remainingRequests: groqHeaderNumber(r, 'x-ratelimit-remaining-requests'),
+      resetRequests: r.headers.get('x-ratelimit-reset-requests') || ''
+    };
+    return json({
+      ok: true,
+      model: model.id,
+      answer: answer || 'Sin respuesta.',
+      usage: {
+        prompt: Number(usage.prompt_tokens) || 0,
+        completion: Number(usage.completion_tokens) || 0,
+        total: Number(usage.total_tokens) || 0
+      },
+      rate
+    });
   }
 
   return json({ error: { message: friendlyGroqError(lastError, lastStatus) } }, lastStatus);
+}
+
+function groqHeaderNumber(response, name) {
+  const value = response.headers.get(name);
+  if (!value) return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
 }
 
 function friendlyGroqError(msg, status) {

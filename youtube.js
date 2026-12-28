@@ -1,4 +1,6 @@
 ﻿const YT_DEFAULT_PROXY = 'https://flat-poetry-5513.gerardoangecala.workers.dev';
+const YT_USAGE_KEY = 'mi_spotify_youtube_usage_v1';
+const YT_QUOTA_KEY = 'mi_spotify_youtube_quota_v1';
 
 function getWorkerBase() {
   try {
@@ -28,7 +30,9 @@ function getWorkerBase() {
     fallbackActive: false,
     fallbackTriedFor: '',
     fallbackVideoEl: null,
-    fallbackAudioEl: null
+    fallbackAudioEl: null,
+    usage: null,
+    dailyQuota: 10000
   };
 
   function $(id) {
@@ -95,6 +99,84 @@ function getWorkerBase() {
     }, 12000);
   }
 
+  function todayKey() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function loadUsage() {
+    try {
+      const q = Number(localStorage.getItem(YT_QUOTA_KEY));
+      state.dailyQuota = Number.isFinite(q) && q >= 100 ? q : 10000;
+    } catch (e) {
+      state.dailyQuota = 10000;
+    }
+    try {
+      const raw = localStorage.getItem(YT_USAGE_KEY);
+      const data = raw ? JSON.parse(raw) : null;
+      if (data && data.date === todayKey()) {
+        state.usage = { date: data.date, searches: Number(data.searches) || 0, units: Number(data.units) || 0 };
+      } else {
+        state.usage = { date: todayKey(), searches: 0, units: 0 };
+      }
+    } catch (e) {
+      state.usage = { date: todayKey(), searches: 0, units: 0 };
+    }
+  }
+
+  function saveUsage() {
+    try { localStorage.setItem(YT_USAGE_KEY, JSON.stringify(state.usage)); } catch (e) {}
+  }
+
+  function recordSearch() {
+    if (!state.usage || state.usage.date !== todayKey()) {
+      state.usage = { date: todayKey(), searches: 0, units: 0 };
+    }
+    state.usage.searches += 1;
+    state.usage.units += 100;
+    saveUsage();
+    renderUsage();
+  }
+
+  function renderUsage() {
+    const box = $('youtube-usage');
+    if (!box) return;
+    if (!state.usage) loadUsage();
+    const limit = state.dailyQuota;
+    const used = state.usage.units;
+    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+    box.hidden = false;
+    const pctEl = $('youtube-usage-pct');
+    if (pctEl) pctEl.textContent = pct + '%';
+    const fill = $('youtube-usage-fill');
+    if (fill) {
+      fill.style.width = pct + '%';
+      fill.classList.toggle('warn', pct >= 70 && pct < 90);
+      fill.classList.toggle('danger', pct >= 90);
+    }
+    const detail = $('youtube-usage-detail');
+    if (detail) {
+      detail.textContent = 'Unidades hoy: ' + used.toLocaleString('es-ES') + ' / ' + limit.toLocaleString('es-ES')
+        + ' · ' + state.usage.searches + ' búsquedas (100 unidades c/u)';
+    }
+  }
+
+  function configUsage() {
+    const raw = prompt('Cuota diaria de YouTube Data API (unidades). Por defecto 10000:', String(state.dailyQuota));
+    if (raw === null) return;
+    const value = Number(String(raw).trim());
+    if (!Number.isFinite(value) || value < 100) return;
+    state.dailyQuota = Math.round(value);
+    try { localStorage.setItem(YT_QUOTA_KEY, String(state.dailyQuota)); } catch (e) {}
+    renderUsage();
+  }
+
+  function resetUsage() {
+    state.usage = { date: todayKey(), searches: 0, units: 0 };
+    saveUsage();
+    renderUsage();
+  }
+
   function showYouTubeView() {
     const tracks = $('tracks');
     const yt = $('youtube-view');
@@ -121,6 +203,7 @@ function getWorkerBase() {
     document.body.classList.add('youtube-mode');
     if (playerBar) playerBar.style.display = 'none';
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
+    renderUsage();
   }
 
   function hideYouTubeView() {
@@ -319,6 +402,9 @@ function getWorkerBase() {
     const diagnoseBtn = $('youtube-diagnose-btn');
     if (!btn || !searchBtn || !input) return;
 
+    loadUsage();
+    renderUsage();
+
     btn.addEventListener('click', () => {
       try {
         showYouTubeView();
@@ -349,6 +435,10 @@ function getWorkerBase() {
     });
 
     if (theaterBtn) theaterBtn.addEventListener('click', toggleTheater);
+    const usageConfigBtn = $('youtube-usage-config-btn');
+    const usageResetBtn = $('youtube-usage-reset-btn');
+    if (usageConfigBtn) usageConfigBtn.addEventListener('click', configUsage);
+    if (usageResetBtn) usageResetBtn.addEventListener('click', resetUsage);
     if (diagnoseBtn) diagnoseBtn.addEventListener('click', () => {
       runDiagnostic().catch(error => {
         showDiag(buildDiagnosticText('manual-error') + '\n\nError ejecutando diagnóstico: ' + (error && error.message ? error.message : error));
@@ -432,6 +522,7 @@ function getWorkerBase() {
       setStatus('No se encontraron videos disponibles para reproducir aquí.');
       return;
     }
+    recordSearch();
     setStatus('');
     renderResults(items);
   }

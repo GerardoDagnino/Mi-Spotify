@@ -2,7 +2,8 @@
   'use strict';
 
   const STORAGE_KEY = 'mi_spotify_ai_chats_v1';
-  const state = { ready: false, busy: false, chats: [], activeId: null };
+  const USAGE_KEY = 'mi_spotify_ai_usage_v1';
+  const state = { ready: false, busy: false, chats: [], activeId: null, usage: null, rate: null };
 
   function $(id) { return document.getElementById(id); }
   function getWorkerBase() {
@@ -38,6 +39,86 @@
     return state.chats.find(c => c.id === state.activeId) || state.chats[0] || null;
   }
 
+  function todayKey() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function loadUsage() {
+    try {
+      const raw = localStorage.getItem(USAGE_KEY);
+      const data = raw ? JSON.parse(raw) : null;
+      if (data && data.date === todayKey()) state.usage = { date: data.date, tokens: Number(data.tokens) || 0, requests: Number(data.requests) || 0 };
+      else state.usage = { date: todayKey(), tokens: 0, requests: 0 };
+    } catch (e) {
+      state.usage = { date: todayKey(), tokens: 0, requests: 0 };
+    }
+  }
+
+  function saveUsage() {
+    try { localStorage.setItem(USAGE_KEY, JSON.stringify(state.usage)); } catch (e) {}
+  }
+
+  function addUsage(data) {
+    if (!state.usage || state.usage.date !== todayKey()) {
+      state.usage = { date: todayKey(), tokens: 0, requests: 0 };
+    }
+    const usage = data && data.usage ? data.usage : null;
+    if (usage) state.usage.tokens += Number(usage.total) || (Number(usage.prompt) || 0) + (Number(usage.completion) || 0);
+    state.usage.requests += 1;
+    if (data && data.rate) state.rate = data.rate;
+    saveUsage();
+    renderUsage();
+  }
+
+  function formatReset(value) {
+    if (!value) return '';
+    const str = String(value);
+    const match = str.match(/(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/);
+    if (match) return Math.round((Number(match[1]) || 0) * 3600 + (Number(match[2]) || 0) * 60 + Number(match[3])) + ' s';
+    const secs = Number(value);
+    if (Number.isFinite(secs) && secs > 0) return Math.round(secs) + ' s';
+    return String(value);
+  }
+
+  function renderUsage() {
+    const box = $('ai-usage');
+    if (!box) return;
+    if (!state.usage) loadUsage();
+    const rate = state.rate;
+    let used = 0;
+    let limit = 0;
+    let remaining = null;
+    if (rate && rate.limitTokens != null) {
+      limit = rate.limitTokens;
+      remaining = rate.remainingTokens != null ? rate.remainingTokens : null;
+      used = remaining != null ? Math.max(0, limit - remaining) : state.usage.tokens;
+    }
+    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+    box.hidden = false;
+    const pctEl = $('ai-usage-pct');
+    if (pctEl) pctEl.textContent = limit > 0 ? (pct + '%') : 'Sin datos';
+    const fill = $('ai-usage-fill');
+    if (fill) {
+      fill.style.width = pct + '%';
+      fill.classList.toggle('warn', pct >= 70 && pct < 90);
+      fill.classList.toggle('danger', pct >= 90);
+    }
+    const detail = $('ai-usage-detail');
+    if (detail) {
+      if (limit > 0) {
+        const parts = ['Tok usados: ' + used.toLocaleString('es-ES') + ' / ' + limit.toLocaleString('es-ES')];
+        if (remaining != null) parts.push('disponibles: ' + remaining.toLocaleString('es-ES'));
+        if (rate.resetTokens) parts.push('reinicio: ' + formatReset(rate.resetTokens));
+        detail.textContent = parts.join(' · ');
+      } else {
+        detail.textContent = 'El limite de tokens aparecera tras la primera respuesta.';
+      }
+    }
+    const today = $('ai-usage-today');
+    if (today) today.textContent = 'Hoy: ' + state.usage.tokens.toLocaleString('es-ES') + ' tokens en ' + state.usage.requests + ' mensajes';
+  }
+
   function createChat(name, shouldRender) {
     const chat = { id: uid(), name: name || 'Nuevo chat', createdAt: now(), updatedAt: now(), messages: [] };
     state.chats.unshift(chat);
@@ -57,6 +138,17 @@
     renderChatList();
     renderMessages();
     setStatus('');
+  }
+
+  function renameChat(id) {
+    const chat = state.chats.find(c => c.id === id);
+    if (!chat) return;
+    const newName = (prompt('Nuevo nombre del chat:', chat.name || 'Chat') || '').trim();
+    if (!newName) return;
+    chat.name = newName.slice(0, 48);
+    chat.updatedAt = now();
+    saveChats();
+    renderChatList();
   }
 
   function renameActiveFromFirstMessage() {
@@ -123,6 +215,17 @@
         setStatus('');
       });
 
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'ai-chat-rename';
+      rename.title = 'Renombrar chat';
+      rename.setAttribute('aria-label', 'Renombrar chat');
+      rename.textContent = '✎';
+      rename.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        renameChat(chat.id);
+      });
+
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'ai-chat-delete';
@@ -134,7 +237,7 @@
         deleteChat(chat.id);
       });
 
-      item.append(open, del);
+      item.append(open, rename, del);
       list.appendChild(item);
     });
   }
@@ -170,6 +273,7 @@
     document.querySelectorAll('.playlist-card.active').forEach(card => card.classList.remove('active'));
     renderChatList();
     renderMessages();
+    renderUsage();
     const input = $('ai-input');
     if (input) try { input.focus(); } catch (e) {}
   }
@@ -230,6 +334,7 @@
         throw new Error(msg);
       }
       chat.messages.push({ role: 'assistant', text: data.answer || 'Sin respuesta.' });
+      addUsage(data);
       chat.updatedAt = now();
       saveChats();
       setStatus('');
@@ -264,6 +369,7 @@
     if (!aiBtn) return;
 
     loadChats();
+    loadUsage();
     renderChatList();
     renderMessages();
 

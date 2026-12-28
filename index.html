@@ -97,6 +97,15 @@
             </div>
           </div>
           <div id="ai-chat-list" class="ai-chat-list"></div>
+          <div id="ai-usage" class="ai-usage" hidden>
+            <div class="ai-usage-head">
+              <span>Cuota Groq</span>
+              <strong id="ai-usage-pct">—</strong>
+            </div>
+            <div class="ai-usage-bar"><div id="ai-usage-fill" class="ai-usage-fill"></div></div>
+            <div id="ai-usage-detail" class="ai-usage-detail"></div>
+            <div id="ai-usage-today" class="ai-usage-detail"></div>
+          </div>
         </div>
       </div>
       <div class="tracks-panel">
@@ -116,6 +125,18 @@
           <div class="youtube-toolbar">
             <button id="youtube-theater-btn" class="small ghost" type="button">Modo teatro</button>
             <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnostico</button>
+          </div>
+          <div id="youtube-usage" class="ai-usage youtube-usage" hidden>
+            <div class="ai-usage-head">
+              <span>Cuota YouTube (estimada)</span>
+              <strong id="youtube-usage-pct">—</strong>
+            </div>
+            <div class="ai-usage-bar"><div id="youtube-usage-fill" class="ai-usage-fill"></div></div>
+            <div id="youtube-usage-detail" class="ai-usage-detail"></div>
+            <div class="youtube-usage-actions">
+              <button id="youtube-usage-config-btn" class="text-btn" type="button">Configurar limite</button>
+              <button id="youtube-usage-reset-btn" class="text-btn" type="button">Reiniciar contador</button>
+            </div>
           </div>
           <p id="youtube-status" class="youtube-status" hidden></p>
           <div id="youtube-player-wrap" class="youtube-player-wrap" hidden>
