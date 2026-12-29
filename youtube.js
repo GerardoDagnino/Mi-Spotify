@@ -497,8 +497,8 @@ function getWorkerBase() {
     });
 
     if (theaterBtn) theaterBtn.addEventListener('click', toggleTheater);
-    const loadMoreBtn = youtube-load-more;
-    if (loadMoreBtn) loadMoreBtn.addEventListener('click', () => { runSearch({ append: true }).catch(() => { state.loadingMore = false; setStatus('No se pudieron cargar más shorts.', true); syncShortsMode(); }); });
+    const loadMoreBtn = $('youtube-load-more');
+    if (loadMoreBtn) loadMoreBtn.addEventListener('click', () => { runSearch({ append: true }).catch(() => { state.loadingMore = false; setStatus('No se pudieron cargar mï¿½s shorts.', true); syncShortsMode(); }); });
     if (diagnoseBtn) diagnoseBtn.addEventListener('click', () => {
       runDiagnostic().catch(error => {
         showDiag(buildDiagnosticText('manual-error') + '\n\nError ejecutando diagnï¿½stico: ' + (error && error.message ? error.message : error));
@@ -541,22 +541,22 @@ function getWorkerBase() {
   }
 
   function syncShortsMode() {
-    const app = app-screen;
+    const app = $('app-screen');
     if (app) app.classList.toggle('shorts-mode', state.activeFilter === 'shorts');
-    const btn = youtube-load-more;
+    const btn = $('youtube-load-more');
     if (btn) btn.hidden = !(state.activeFilter === 'shorts' && state.nextPageToken);
   }
 
   async function runSearch(opts) {
     const append = Boolean(opts && opts.append);
     if (append && (state.loadingMore || !state.nextPageToken)) return;
-    const input = youtube-search-input;
+    const input = $('youtube-search-input');
     if (!input) return;
     const query = append ? (state.lastQuery || '') : input.value.trim();
     if (!query) { setStatus('Escribe algo para buscar videos.'); return; }
     state.lastQuery = query;
     if (append) { state.loadingMore = true; } else { state.nextPageToken = ''; renderResults([]); }
-    setStatus(append ? 'Cargando más shorts…' : (state.activeFilter === 'shorts' ? 'Buscando shorts…' : 'Buscando en YouTube…'));
+    setStatus(append ? 'Cargando mï¿½s shortsï¿½' : (state.activeFilter === 'shorts' ? 'Buscando shortsï¿½' : 'Buscando en YouTubeï¿½'));
     syncShortsMode();
 
     const workerBase = getWorkerBase();
@@ -564,16 +564,16 @@ function getWorkerBase() {
     if (append && state.nextPageToken) url += '&pageToken=' + encodeURIComponent(state.nextPageToken);
 
     let response;
-    try { response = await fetch(url); } catch (error) { state.loadingMore = false; setStatus('No se pudo conectar con YouTube. Revisa la conexión o la red.', true); syncShortsMode(); return; }
+    try { response = await fetch(url); } catch (error) { state.loadingMore = false; setStatus('No se pudo conectar con YouTube. Revisa la conexiï¿½n o la red.', true); syncShortsMode(); return; }
     let data;
-    try { data = await response.json(); } catch (error) { state.loadingMore = false; setStatus('Respuesta inválida de YouTube.', true); syncShortsMode(); return; }
-    if (!response.ok) { state.loadingMore = false; const reason = data && data.error && data.error.message ? data.error.message : 'error desconocido'; setStatus('YouTube no permitió la búsqueda: ' + reason, true); syncShortsMode(); return; }
+    try { data = await response.json(); } catch (error) { state.loadingMore = false; setStatus('Respuesta invï¿½lida de YouTube.', true); syncShortsMode(); return; }
+    if (!response.ok) { state.loadingMore = false; const reason = data && data.error && data.error.message ? data.error.message : 'error desconocido'; setStatus('YouTube no permitiï¿½ la bï¿½squeda: ' + reason, true); syncShortsMode(); return; }
 
     const items = (data.items || []).filter(item => item.id && item.id.videoId);
     state.nextPageToken = data.nextPageToken || '';
     recordSearch(data.quotaUnits);
     state.loadingMore = false;
-    if (!items.length && !append) { setStatus('No se encontraron videos disponibles para reproducir aquí.'); syncShortsMode(); return; }
+    if (!items.length && !append) { setStatus('No se encontraron videos disponibles para reproducir aquï¿½.'); syncShortsMode(); return; }
     setStatus('');
     renderResults(items, append ? null : (data.channel || null), append);
     syncShortsMode();
@@ -843,7 +843,7 @@ function getWorkerBase() {
     state.fallbackTriedFor = videoId;
     clearWatchdog();
     setStatus('Este video esta tardando/bloqueado. Intentando abrir por plan B (ruta alternativa)...');
-    // diagnóstico solo manual (botón)
+    // diagnï¿½stico solo manual (botï¿½n)
     try {
       let r = null;
       let data = null;
