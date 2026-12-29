@@ -64,11 +64,13 @@ function getWorkerBase() {
     if (el) el.textContent = text || '';
   }
 
-  function showDiag(text) {
+  function showDiag(text, force) {
     const el = $('youtube-diag');
     if (!el) return;
-    el.textContent = text || '';
-    el.hidden = !text;
+    state.lastDiagText = text || '';
+    const show = Boolean(force && state.lastDiagText);
+    el.textContent = show ? state.lastDiagText : '';
+    el.hidden = !show;
   }
 
   function setRetryVisible(visible) {
@@ -95,10 +97,7 @@ function getWorkerBase() {
         attemptPlanB(videoId, 'timeout-sin-reproducir');
         return;
       }
-      setStatus('El video esta tardando en cargar. Ejecutando diagnostico.', true);
-      runDiagnostic('timeout-sin-reproducir').catch(error => {
-        showDiag(buildDiagnosticText('timeout-sin-reproducir') + '\n\nError ejecutando diagnostico: ' + (error && error.message ? error.message : error));
-      });
+      setStatus('El video esta tardando en cargar. Prueba con otro video o pulsa DiagnÃ³stico.', true);
     }, 12000);
   }
 
@@ -375,7 +374,7 @@ function getWorkerBase() {
 
   async function runDiagnostic(reason) {
     const baseReason = reason || 'manual';
-    showDiag(buildDiagnosticText(baseReason) + '\n\nProbando red... espera un momento.');
+    showDiag(buildDiagnosticText(baseReason) + '\n\nProbando red... espera un momento.', true);
     const videoId = state.currentVideoId || 'dQw4w9WgXcQ';
     const tests = [
       { name: 'youtube-nocookie.com (reproductor)', url: 'https://www.youtube-nocookie.com/favicon.ico' },
@@ -390,7 +389,7 @@ function getWorkerBase() {
       const r = await probeResource(t.url, 5000);
       results.push({ name: t.name, result: r });
     }
-    showDiag(buildDiagnosticText(baseReason, results));
+    showDiag(buildDiagnosticText(baseReason, results), true);
     setStatus('Diagnï¿½stico listo. Copia el texto y envï¿½amelo.', true);
   }
 
@@ -849,7 +848,7 @@ function getWorkerBase() {
     state.fallbackTriedFor = videoId;
     clearWatchdog();
     setStatus('Este video esta tardando/bloqueado. Intentando abrir por plan B (ruta alternativa)...');
-    showDiag(buildDiagnosticText('plan-b:' + (reason || 'auto')) + '\n\nPlan B: buscando stream alternativo por el worker...');
+    // diagnóstico solo manual (botón)
     try {
       let r = null;
       let data = null;
@@ -948,7 +947,7 @@ function getWorkerBase() {
         if (state.currentVideoId !== videoId) return;
         clearWatchdog();
         setStatus('Reproduciendo por plan B (ruta alternativa).');
-        showDiag(buildDiagnosticText('plan-b-ok:' + sourceLabel) + '\nfuente_stream: ' + sourceLabel + '\n' + streamDetails);
+        state.lastDiagText = buildDiagnosticText('plan-b-ok:' + sourceLabel) + '\nfuente_stream: ' + sourceLabel + '\n' + streamDetails;
       });
       video.addEventListener('waiting', () => {
         if (state.currentVideoId !== videoId || !state.fallbackActive) return;
@@ -958,7 +957,7 @@ function getWorkerBase() {
         if (state.currentVideoId !== videoId) return;
         const mediaErr = video.error ? ('code=' + video.error.code) : 'desconocido';
         setStatus('Plan B no pudo reproducir este video. (bloqueo/red/formato)', true);
-        showDiag(buildDiagnosticText('plan-b-video-error') + '\nmedia_error: ' + mediaErr + '\nfuente_stream: ' + sourceLabel + '\n' + streamDetails);
+        showDiag(buildDiagnosticText('plan-b-video-error') + '\nmedia_error: ' + mediaErr + '\nfuente_stream: ' + sourceLabel + '\n' + streamDetails, true);
       });
 
       if (isSplit) attachSplitAudioSync(video, audio, videoId);
@@ -968,8 +967,7 @@ function getWorkerBase() {
     } catch (error) {
       console.error('Plan B YouTube error:', error);
       setStatus('No se pudo abrir por plan B. Motivo: ' + (error && error.message ? error.message : error), true);
-      showDiag(buildDiagnosticText('plan-b-error') + '\n\nError plan B: ' + (error && error.message ? error.message : error));
-      runDiagnostic('plan-b-error').catch(() => {});
+      showDiag(buildDiagnosticText('plan-b-error') + '\n\nError plan B: ' + (error && error.message ? error.message : error), true);
     }
   }
 
@@ -1033,7 +1031,7 @@ function getWorkerBase() {
       state.apiLoading = false;
       state.apiLoadFailed = true;
       setStatus('No se pudo cargar el reproductor de YouTube (puede estar bloqueado en esta red). La pï¿½gina sigue funcionando.', true);
-      showDiag(buildDiagnosticText('script-error'));
+      state.lastDiagText = buildDiagnosticText('script-error');
     };
     document.head.appendChild(script);
 
@@ -1041,7 +1039,7 @@ function getWorkerBase() {
       if (!state.playerReady && !state.apiLoadFailed && state.pendingVideoId) {
         if (!window.YT || !window.YT.Player) {
           setStatus('El reproductor de YouTube estï¿½ tardando en cargar. Puede estar bloqueado en esta red.', true);
-          showDiag(buildDiagnosticText('api-timeout'));
+          state.lastDiagText = buildDiagnosticText('api-timeout');
         }
       }
     }, 8000);
@@ -1096,7 +1094,7 @@ function getWorkerBase() {
       state.playerReady = false;
       state.player = null;
       setStatus('No se pudo iniciar el reproductor de YouTube. Prueba con otro video.', true);
-      showDiag(buildDiagnosticText('player-create-error:' + (error && error.message ? error.message : error)));
+      state.lastDiagText = buildDiagnosticText('player-create-error:' + (error && error.message ? error.message : error));
     }
   }
 
@@ -1112,7 +1110,7 @@ function getWorkerBase() {
     else if (code === 101 || code === 150) { message = 'Este video no permite reproducciï¿½n embebida aquï¿½.'; cause = 'El dueï¿½o bloqueï¿½ la inserciï¿½n o hay restricciï¿½n de edad/regiï¿½n.'; }
     else { cause = 'Error desconocido del reproductor.'; }
     setStatus(message + ' Pulsa "Diagnï¿½stico" para ver detalles.', true);
-    showDiag(buildDiagnosticText('player-error:' + code + '\ncausa_probable: ' + cause));
+    state.lastDiagText = buildDiagnosticText('player-error:' + code + '\ncausa_probable: ' + cause);
   }
 
   if (document.readyState === 'loading') {
