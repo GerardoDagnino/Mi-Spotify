@@ -715,23 +715,38 @@ function pickYouTubeAudio(formats) {
 }
 
 function pickYouTubeAudioOptions(formats) {
-  const list = formats.filter(f => /^audio\//i.test(String(f.mimeType || '')) && f.url);
-  const seen = new Set();
-  const out = [];
+  const list = formats.filter(f => /^audio\//i.test(String(f.mimeType || '')) && f.url && f.audioTrack && (f.audioTrack.id || f.audioTrack.displayName));
+  const groups = new Map();
   for (const f of list) {
-    const track = (f.audioTrack && (f.audioTrack.displayName || f.audioTrack.id)) || '';
-    const lang = (f.audioTrack && f.audioTrack.id) || f.language || '';
-    const key = String(f.itag || '') + '|' + String(f.mimeType || '') + '|' + lang;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const lang = String((f.audioTrack && f.audioTrack.id) || f.language || '');
+    const displayName = String((f.audioTrack && f.audioTrack.displayName) || '');
+    const key = lang || displayName;
     const mime = String(f.mimeType || '');
     const isMp4 = /^audio\/mp4/i.test(mime);
     const kbps = Math.round((Number(f.bitrate) || 0) / 1000);
-    const label = (track ? (track + ' / ') : (lang ? (lang + ' / ') : '')) + (isMp4 ? 'm4a' : (mime.split(';')[0].replace('audio/','') || 'audio')) + (kbps ? (' ' + kbps + 'kbps') : '');
-    out.push({ url: f.url, mimeType: mime, bitrate: Number(f.bitrate) || 0, itag: f.itag || null, label: label || 'Audio', lang, track });
+    const suffix = (isMp4 ? 'm4a' : (mime.split(';')[0].replace('audio/', '') || 'audio')) + (kbps ? (' ' + kbps + 'kbps') : '');
+    const label = (displayName || lang || 'Audio') + ' (' + suffix + ')';
+    const entry = {
+      url: f.url,
+      mimeType: mime,
+      bitrate: Number(f.bitrate) || 0,
+      itag: f.itag || null,
+      label,
+      lang,
+      track: displayName,
+      isDefault: Boolean(f.audioTrack && f.audioTrack.audioIsDefault)
+    };
+    const prev = groups.get(key);
+    if (!prev || entry.bitrate > prev.bitrate || (entry.isDefault && !prev.isDefault)) {
+      groups.set(key, entry);
+    }
   }
-  out.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-  return out.slice(0, 8);
+  const out = Array.from(groups.values());
+  out.sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
+  });
+  return out.slice(0, 12);
 }
 
 async function extractFromInnertube(id, visitorData) {
@@ -845,8 +860,9 @@ async function extractFromInnertube(id, visitorData) {
       };
     }
     const video = pickYouTubeVideo(direct.filter(f => /^video\//i.test(String(f.mimeType || ''))));
-    const audio = pickYouTubeAudio(direct.filter(f => /^audio\//i.test(String(f.mimeType || ''))));
-    const audioOptions = pickYouTubeAudioOptions(direct.filter(f => /^audio\//i.test(String(f.mimeType || ''))));
+    const audioFormats = direct.filter(f => /^audio\//i.test(String(f.mimeType || '')));
+    const audioOptions = pickYouTubeAudioOptions(audioFormats);
+    const audio = audioOptions[0] || pickYouTubeAudio(audioFormats);
     if (video && audio) {
       return {
         ok: true,
@@ -860,7 +876,9 @@ async function extractFromInnertube(id, visitorData) {
         audio: {
           url: audio.url,
           mimeType: audio.mimeType || '',
-          bitrate: Number(audio.bitrate) || 0
+          bitrate: Number(audio.bitrate) || 0,
+          lang: audio.lang || '',
+          label: audio.label || ''
         },
         audioOptions,
         source: 'innertube-' + cfg.name

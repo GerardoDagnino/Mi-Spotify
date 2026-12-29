@@ -535,25 +535,25 @@ function getWorkerBase() {
   }
 
   async function runSearch() {
-    const input = youtube-search-input;
+    const input = $('youtube-search-input');
     if (!input) return;
     const query = input.value.trim();
     if (!query) { setStatus('Escribe algo para buscar videos.'); return; }
     state.lastQuery = query;
-    setStatus(state.activeFilter === 'live' ? 'Buscando en directo…' : (state.activeFilter === 'date' ? 'Buscando videos recientes…' : 'Buscando en YouTube…'));
+    setStatus(state.activeFilter === 'live' ? 'Buscando en directoï¿½' : (state.activeFilter === 'date' ? 'Buscando videos recientesï¿½' : 'Buscando en YouTubeï¿½'));
     renderResults([], null);
 
     const workerBase = getWorkerBase();
     const url = workerBase + '/youtube-search?q=' + encodeURIComponent(query) + '&filter=' + encodeURIComponent(state.activeFilter || 'relevance');
 
     let response;
-    try { response = await fetch(url); } catch (error) { setStatus('No se pudo conectar con YouTube. Revisa la conexión o la red.', true); return; }
+    try { response = await fetch(url); } catch (error) { setStatus('No se pudo conectar con YouTube. Revisa la conexiï¿½n o la red.', true); return; }
     let data;
-    try { data = await response.json(); } catch (error) { setStatus('Respuesta inválida de YouTube.', true); return; }
-    if (!response.ok) { const reason = data && data.error && data.error.message ? data.error.message : 'error desconocido'; setStatus('YouTube no permitió la búsqueda: ' + reason, true); return; }
+    try { data = await response.json(); } catch (error) { setStatus('Respuesta invï¿½lida de YouTube.', true); return; }
+    if (!response.ok) { const reason = data && data.error && data.error.message ? data.error.message : 'error desconocido'; setStatus('YouTube no permitiï¿½ la bï¿½squeda: ' + reason, true); return; }
 
     const items = (data.items || []).filter(item => item.id && item.id.videoId);
-    if (!items.length) { recordSearch(data.quotaUnits); setStatus('No se encontraron videos disponibles para reproducir aquí.'); return; }
+    if (!items.length) { recordSearch(data.quotaUnits); setStatus('No se encontraron videos disponibles para reproducir aquï¿½.'); return; }
     recordSearch(data.quotaUnits);
     setStatus('');
     renderResults(items, data.channel || null);
@@ -889,7 +889,15 @@ function getWorkerBase() {
         const opts = Array.isArray(data.audioOptions) && data.audioOptions.length ? data.audioOptions : (data.audio ? [data.audio] : []);
         if (trackSel) {
           trackSel.innerHTML = '';
-          opts.forEach((opt, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = opt.label || ('Pista ' + (i + 1)); trackSel.appendChild(o); });
+          let defaultIndex = 0;
+          opts.forEach((opt, i) => {
+            const o = document.createElement('option');
+            o.value = String(i);
+            o.textContent = opt.lang || opt.track ? ('Idioma: ' + (opt.label || opt.track || opt.lang)) : (opt.label || ('Pista ' + (i + 1)));
+            if (opt.isDefault) defaultIndex = i;
+            trackSel.appendChild(o);
+          });
+          trackSel.value = String(defaultIndex);
           trackSel.hidden = opts.length <= 1;
           trackSel.onchange = () => {
             if (!state.fallbackActive || state.currentVideoId !== videoId) return;
