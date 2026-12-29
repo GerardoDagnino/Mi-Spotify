@@ -494,31 +494,24 @@ async function handleYouTubeSearch(url) {
     return json({ error: { message: 'Falta configurar la clave de YouTube en el servidor.' } }, 500);
   }
   const filter = String(url.searchParams.get('filter') || 'relevance').trim().toLowerCase();
-  const pageToken = String(url.searchParams.get('pageToken') || '').trim();
-  const isShorts = filter === 'shorts';
 
   const yt = new URL('https://www.googleapis.com/youtube/v3/search');
   yt.searchParams.set('part', 'snippet');
   yt.searchParams.set('type', 'video');
-  yt.searchParams.set('maxResults', isShorts ? '24' : '50');
+  yt.searchParams.set('maxResults', '50');
   yt.searchParams.set('videoEmbeddable', 'true');
   yt.searchParams.set('videoSyndicated', 'true');
   yt.searchParams.set('safeSearch', 'moderate');
   yt.searchParams.set('q', query);
   yt.searchParams.set('key', key);
-  if (pageToken) yt.searchParams.set('pageToken', pageToken);
   if (filter === 'date' || filter === 'recent') {
     yt.searchParams.set('order', 'date');
   } else if (filter === 'live') {
     yt.searchParams.set('eventType', 'live');
     yt.searchParams.set('order', 'date');
-  } else if (isShorts) {
-    yt.searchParams.set('videoDuration', 'short');
-    yt.searchParams.set('order', 'relevance');
   } else {
     yt.searchParams.set('order', 'relevance');
   }
-
   let response;
   try {
     response = await fetch(yt.toString(), { headers: { 'Accept': 'application/json' } });
@@ -542,7 +535,7 @@ async function handleYouTubeSearch(url) {
   const rawItems = (data.items || []).filter(item => item && item.id && item.id.videoId);
   const ids = rawItems.map(item => item.id.videoId);
   const durations = await fetchYouTubeDurations(ids, key);
-  let items = rawItems.map(item => {
+  const items = rawItems.map(item => {
     const videoId = item.id.videoId;
     return {
       id: { videoId },
@@ -556,20 +549,8 @@ async function handleYouTubeSearch(url) {
       }
     };
   });
-  if (isShorts) items = items.filter(it => isLikelyShort(it.snippet && it.snippet.duration));
-  const channel = pageToken ? null : await fetchYouTubeChannel(query, key);
-  return json({ items, channel, nextPageToken: data.nextPageToken || '', quotaUnits: pageToken ? 101 : 102 });
-}
-
-function parseIsoDurationSeconds(iso) {
-  const m = String(iso || '').match(/^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
-  if (!m) return 0;
-  return ((Number(m[1]) || 0) * 86400) + ((Number(m[2]) || 0) * 3600) + ((Number(m[3]) || 0) * 60) + (Number(m[4]) || 0);
-}
-
-function isLikelyShort(iso) {
-  const s = parseIsoDurationSeconds(iso);
-  return s > 0 && s <= 70;
+  const channel = await fetchYouTubeChannel(query, key);
+  return json({ items, channel, quotaUnits: 102 });
 }
 
 async function fetchYouTubeDurations(ids, key) {
