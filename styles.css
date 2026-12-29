@@ -2744,3 +2744,11 @@ body.ai-mode #logout-btn { border-color: rgba(77,163,255,0.25); }
 .playlist-rename-btn:hover { color: #fff; background: rgba(77,163,255,0.2); border-color: rgba(77,163,255,0.42); }
 .playlist-delete-btn:hover { color: #fff; background: rgba(255,70,70,0.18); border-color: rgba(255,70,70,0.35); }
 .playlist-card:focus, .playlist-actions button:focus-visible { outline: 2px solid #1ed760; outline-offset: 2px; }
+
+.youtube-more-wrap { display: flex; justify-content: center; margin: 10px 0 20px; }
+.youtube-more-wrap .small { padding: 10px 18px; border-radius: 999px; }
+#app-screen.youtube-mode.shorts-mode .youtube-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+#app-screen.youtube-mode.shorts-mode .youtube-card { background: transparent; border: none; }
+#app-screen.youtube-mode.shorts-mode .youtube-thumb-wrap { aspect-ratio: 9 / 16; border-radius: 14px; }
+#app-screen.youtube-mode.shorts-mode .youtube-thumb { aspect-ratio: 9 / 16; object-fit: cover; }
+#app-screen.youtube-mode.shorts-mode .youtube-channel-card { grid-column: 1 / -1; }

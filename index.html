@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
   <header>
@@ -124,6 +124,7 @@
           </div>
           <div class="youtube-filters" aria-label="Filtros de búsqueda">
             <button class="youtube-filter-btn active" type="button" data-yt-filter="relevance">Relevantes</button>
+            <button class="youtube-filter-btn" type="button" data-yt-filter="shorts">Shorts</button>
             <button class="youtube-filter-btn" type="button" data-yt-filter="date">Recientes</button>
             <button class="youtube-filter-btn" type="button" data-yt-filter="live">En directo</button>
           </div>
@@ -165,6 +166,9 @@
             <div id="youtube-history" class="youtube-history"></div>
           </div>
           <div id="youtube-results" class="youtube-results"></div>
+          <div class="youtube-more-wrap">
+            <button id="youtube-load-more" class="small ghost" type="button" hidden>Cargar más</button>
+          </div>
         </div>
 
         <div id="ai-view" class="ai-view" hidden>
@@ -281,7 +285,7 @@
 
   <script src="auth.js?v=15"></script>
   <script src="app.js?v=91"></script>
-  <script src="youtube.js?v=11"></script>
+  <script src="youtube.js?v=12"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
   <script src="ai.js?v=8"></script>
 </body>
