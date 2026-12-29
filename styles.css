@@ -2783,3 +2783,26 @@ body.ai-mode #logout-btn { border-color: rgba(77,163,255,0.25); }
   .yt-topbar .youtube-search-row { width:100%; }
   .yt-search-btn { width:52px; min-width:52px; }
 }
+
+/* YouTube neutral dark theme + overrides */
+body.youtube-mode { background: #0f0f0f; }
+body.youtube-mode .main-header { background: #0f0f0f; border-bottom-color: #272727; }
+body.youtube-mode .brand-mark { background: #ff0000; box-shadow: none; }
+#app-screen.youtube-mode .tracks-panel { background: #0f0f0f; border-color: transparent; }
+#app-screen.youtube-mode .playlists-panel { background: #0f0f0f; border-color: #272727; }
+#app-screen.youtube-mode #playlist-title::before { content: '▶'; color: #ff0000; }
+#youtube-btn.active { background: rgba(255,255,255,0.08); border-left-color: #ff0000; }
+#app-screen.youtube-mode .yt-topbar .youtube-search-row input:focus { border-color: #303030; box-shadow: none; }
+#app-screen.youtube-mode .yt-topbar #youtube-search-btn { background: #222; color: #fff; border: 1px solid #303030; border-radius: 0 40px 40px 0; width: 64px; min-width: 64px; height: 46px; }
+#app-screen.youtube-mode .yt-topbar #youtube-search-btn:hover { background: #2a2a2a; }
+#app-screen.youtube-mode .yt-topbar .youtube-card:hover { background: transparent; }
+.youtube-channel-info span { color: #aaa; }
+.youtube-channel-arrow { color: #aaa; }
+.youtube-volume { accent-color: #ff0000; }
+.youtube-player-bar .youtube-now-title { flex: 1 1 auto; }
+#app-screen.youtube-mode .tracks-panel.theater .youtube-layout { grid-template-columns: 1fr; }
+#app-screen.youtube-mode .tracks-panel.theater .youtube-results-col { max-height: none; overflow: visible; }
+#app-screen.youtube-mode .tracks-panel.theater .youtube-results { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+@media (max-width: 700px) {
+  #app-screen.youtube-mode .yt-topbar #youtube-search-btn { width: 52px; min-width: 52px; }
+}
