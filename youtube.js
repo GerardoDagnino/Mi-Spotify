@@ -625,7 +625,7 @@ function getWorkerBase() {
   }
 
   function renderResults(items, channel, append) {
-    const container = youtube-results;
+    const container = $('youtube-results');
     if (!container) return;
     if (!append) { container.innerHTML = ''; renderChannel(channel); }
     items.forEach(item => {
