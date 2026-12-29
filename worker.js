@@ -493,6 +493,7 @@ async function handleYouTubeSearch(url) {
   if (!key) {
     return json({ error: { message: 'Falta configurar la clave de YouTube en el servidor.' } }, 500);
   }
+  const filter = String(url.searchParams.get('filter') || 'relevance').trim().toLowerCase();
 
   const yt = new URL('https://www.googleapis.com/youtube/v3/search');
   yt.searchParams.set('part', 'snippet');
@@ -503,6 +504,14 @@ async function handleYouTubeSearch(url) {
   yt.searchParams.set('safeSearch', 'moderate');
   yt.searchParams.set('q', query);
   yt.searchParams.set('key', key);
+  if (filter === 'date' || filter === 'recent') {
+    yt.searchParams.set('order', 'date');
+  } else if (filter === 'live') {
+    yt.searchParams.set('eventType', 'live');
+    yt.searchParams.set('order', 'date');
+  } else {
+    yt.searchParams.set('order', 'relevance');
+  }
 
   let response;
   try {
@@ -535,7 +544,9 @@ async function handleYouTubeSearch(url) {
         title: item.snippet && item.snippet.title || 'Video',
         channelTitle: item.snippet && item.snippet.channelTitle || '',
         thumbnails: item.snippet && item.snippet.thumbnails || {},
-        duration: durations[videoId] || ''
+        duration: durations[videoId] || '',
+        publishedAt: item.snippet && item.snippet.publishedAt || '',
+        liveBroadcastContent: item.snippet && item.snippet.liveBroadcastContent || 'none'
       }
     };
   });
@@ -704,6 +715,26 @@ function pickYouTubeAudio(formats) {
   return pool[0] || null;
 }
 
+function pickYouTubeAudioOptions(formats) {
+  const list = formats.filter(f => /^audio\//i.test(String(f.mimeType || '')) && f.url);
+  const seen = new Set();
+  const out = [];
+  for (const f of list) {
+    const track = (f.audioTrack && (f.audioTrack.displayName || f.audioTrack.id)) || '';
+    const lang = (f.audioTrack && f.audioTrack.id) || f.language || '';
+    const key = String(f.itag || '') + '|' + String(f.mimeType || '') + '|' + lang;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const mime = String(f.mimeType || '');
+    const isMp4 = /^audio\/mp4/i.test(mime);
+    const kbps = Math.round((Number(f.bitrate) || 0) / 1000);
+    const label = (track ? (track + ' / ') : (lang ? (lang + ' / ') : '')) + (isMp4 ? 'm4a' : (mime.split(';')[0].replace('audio/','') || 'audio')) + (kbps ? (' ' + kbps + 'kbps') : '');
+    out.push({ url: f.url, mimeType: mime, bitrate: Number(f.bitrate) || 0, itag: f.itag || null, label: label || 'Audio', lang, track });
+  }
+  out.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+  return out.slice(0, 8);
+}
+
 async function extractFromInnertube(id, visitorData) {
   const clients = [
     {
@@ -816,6 +847,7 @@ async function extractFromInnertube(id, visitorData) {
     }
     const video = pickYouTubeVideo(direct.filter(f => /^video\//i.test(String(f.mimeType || ''))));
     const audio = pickYouTubeAudio(direct.filter(f => /^audio\//i.test(String(f.mimeType || ''))));
+    const audioOptions = pickYouTubeAudioOptions(direct.filter(f => /^audio\//i.test(String(f.mimeType || ''))));
     if (video && audio) {
       return {
         ok: true,
@@ -831,6 +863,7 @@ async function extractFromInnertube(id, visitorData) {
           mimeType: audio.mimeType || '',
           bitrate: Number(audio.bitrate) || 0
         },
+        audioOptions,
         source: 'innertube-' + cfg.name
       };
     }
@@ -882,6 +915,7 @@ async function extractFromInvidious(id) {
         }));
       const video = pickYouTubeVideo(adaptive.filter(f => /^video\//i.test(f.mimeType)));
       const audio = pickYouTubeAudio(adaptive.filter(f => /^audio\//i.test(f.mimeType)));
+      const audioOptions = pickYouTubeAudioOptions(adaptive.filter(f => /^audio\//i.test(f.mimeType)));
       if (video && audio) {
         return {
           ok: true,
@@ -897,6 +931,7 @@ async function extractFromInvidious(id) {
             mimeType: audio.mimeType,
             bitrate: audio.bitrate
           },
+          audioOptions,
           source: 'invidious-' + host
         };
       }

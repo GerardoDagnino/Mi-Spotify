@@ -6,7 +6,7 @@
   <title>Entertainment</title>
   <link rel="preconnect" href="https://api.spotify.com" crossorigin />
   <link rel="preconnect" href="https://flat-poetry-5513.gerardoangecala.workers.dev" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=33" />
+  <link rel="stylesheet" href="styles.css?v=34" />
 </head>
 <body>
   <header>
@@ -122,6 +122,11 @@
             <input id="youtube-search-input" type="search" placeholder="Buscar videos en YouTube..." />
             <button id="youtube-search-btn">Buscar</button>
           </div>
+          <div class="youtube-filters" aria-label="Filtros de búsqueda">
+            <button class="youtube-filter-btn active" type="button" data-yt-filter="relevance">Relevantes</button>
+            <button class="youtube-filter-btn" type="button" data-yt-filter="date">Recientes</button>
+            <button class="youtube-filter-btn" type="button" data-yt-filter="live">En directo</button>
+          </div>
           <div class="youtube-toolbar">
             <button id="youtube-theater-btn" class="small ghost" type="button">Modo teatro</button>
             <button id="youtube-diagnose-btn" class="small ghost" type="button">Diagnostico</button>
@@ -137,9 +142,28 @@
           <p id="youtube-status" class="youtube-status" hidden></p>
           <div id="youtube-player-wrap" class="youtube-player-wrap" hidden>
             <div id="youtube-player-host" class="youtube-player-host"></div>
+            <div class="youtube-player-bar">
+              <p id="youtube-now-title" class="youtube-now-title"></p>
+              <div class="youtube-player-actions">
+                <label class="youtube-volume-wrap">Vol
+                  <input id="youtube-volume" class="youtube-volume" type="range" min="0" max="100" value="100" />
+                </label>
+                <select id="youtube-audio-track" class="youtube-audio-track" hidden aria-label="Pista de audio">
+                  <option value="0">Audio: auto</option>
+                </select>
+                <button id="youtube-retry-btn" class="text-btn" type="button" hidden>Reintentar</button>
+                <button id="youtube-close-btn" class="text-btn" type="button">Cerrar</button>
+              </div>
+            </div>
+            <pre id="youtube-diag" class="youtube-diag" hidden></pre>
           </div>
-          <p id="youtube-now-title" class="youtube-now-title"></p>
-          <pre id="youtube-diag" class="youtube-diag" hidden></pre>
+          <div id="youtube-history-wrap" class="youtube-history-wrap" hidden>
+            <div class="youtube-history-head">
+              <h3>Historial</h3>
+              <button id="youtube-history-clear" class="text-btn" type="button">Borrar historial</button>
+            </div>
+            <div id="youtube-history" class="youtube-history"></div>
+          </div>
           <div id="youtube-results" class="youtube-results"></div>
         </div>
 
@@ -257,7 +281,7 @@
 
   <script src="auth.js?v=15"></script>
   <script src="app.js?v=91"></script>
-  <script src="youtube.js?v=8"></script>
+  <script src="youtube.js?v=9"></script>
   <script src="https://sdk.scdn.co/spotify-player.js"></script>
   <script src="ai.js?v=8"></script>
 </body>
